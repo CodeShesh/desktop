@@ -57,8 +57,8 @@ The release scripts have plain PowerShell tests, with nothing to install:
 
 ```powershell
 pwsh -File scripts/tests/changelog-parse.tests.ps1
-pwsh -File scripts/tests/release-config.tests.ps1
 pwsh -File scripts/tests/updater-signature.tests.ps1
+pwsh -File scripts/tests/release.tests.ps1
 ```
 
 ### Interface tests in a browser

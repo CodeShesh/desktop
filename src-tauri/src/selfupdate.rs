@@ -21,10 +21,6 @@ pub fn verify_signature(data: &[u8], signature_b64: &str, pubkey_b64: &str) -> R
         .map_err(|_| "update_signature_invalid".to_string())
 }
 
-pub fn verify_with_embedded_key(data: &[u8], signature_b64: &str) -> Result<(), String> {
-    verify_signature(data, signature_b64, UPDATER_PUBKEY_B64)
-}
-
 pub fn bytes_are_zip(bytes: &[u8]) -> bool {
     matches!(
         bytes.get(..4),
@@ -114,12 +110,12 @@ pub fn clear_staged_update(current_exe: &Path) {
     }
 }
 
-pub fn verified_staged_exe_bytes(current_exe: &Path) -> Result<Vec<u8>, String> {
+pub fn verified_staged_exe_bytes(current_exe: &Path, pubkey_b64: &str) -> Result<Vec<u8>, String> {
     let package = std::fs::read(staged_package_path(current_exe))
         .map_err(|_| "update_package_missing".to_string())?;
     let signature = std::fs::read_to_string(staged_signature_path(current_exe))
         .map_err(|_| "update_package_missing".to_string())?;
-    verify_with_embedded_key(&package, signature.trim())?;
+    verify_signature(&package, signature.trim(), pubkey_b64)?;
     if bytes_are_zip(&package) {
         extract_exe_from_zip(&package)
     } else {
@@ -127,8 +123,8 @@ pub fn verified_staged_exe_bytes(current_exe: &Path) -> Result<Vec<u8>, String> 
     }
 }
 
-pub fn staged_build_is_trusted(current_exe: &Path) -> Result<(), String> {
-    let trusted = verified_staged_exe_bytes(current_exe)?;
+pub fn staged_build_is_trusted(current_exe: &Path, pubkey_b64: &str) -> Result<(), String> {
+    let trusted = verified_staged_exe_bytes(current_exe, pubkey_b64)?;
     let on_disk = std::fs::read(staged_exe_path(current_exe))
         .map_err(|_| "update_staged_missing".to_string())?;
     if on_disk == trusted {
@@ -372,6 +368,7 @@ pub fn wait_for_log_marker(log_path: &Path, marker: &str, timeout: std::time::Du
 pub fn stage_update(
     bytes: &[u8],
     signature_b64: &str,
+    pubkey_b64: &str,
     from_zip: bool,
     current_exe: &Path,
     log_path: &Path,
@@ -380,7 +377,7 @@ pub fn stage_update(
         log_path,
         &format!("staging update: {} bytes, from_zip={from_zip}", bytes.len()),
     );
-    verify_with_embedded_key(bytes, signature_b64).map_err(|e| {
+    verify_signature(bytes, signature_b64, pubkey_b64).map_err(|e| {
         log_line(log_path, &format!("signature verification FAILED: {e}"));
         e
     })?;
@@ -456,12 +453,22 @@ pub fn boot_swap_decision(
 }
 
 #[cfg(not(windows))]
-pub fn run_pending_boot_swap(_current_exe: &Path, _log_path: &Path, _background: bool) -> bool {
+pub fn run_pending_boot_swap(
+    _current_exe: &Path,
+    _log_path: &Path,
+    _background: bool,
+    _pubkey_b64: &str,
+) -> bool {
     false
 }
 
 #[cfg(windows)]
-pub fn run_pending_boot_swap(current_exe: &Path, log_path: &Path, background: bool) -> bool {
+pub fn run_pending_boot_swap(
+    current_exe: &Path,
+    log_path: &Path,
+    background: bool,
+    pubkey_b64: &str,
+) -> bool {
     let staged = staged_exe_path(current_exe);
     let marker_path = boot_marker_path(current_exe);
 
@@ -496,7 +503,7 @@ pub fn run_pending_boot_swap(current_exe: &Path, log_path: &Path, background: bo
             false
         }
         BootSwapDecision::Swap => {
-            if let Err(reason) = staged_build_is_trusted(current_exe) {
+            if let Err(reason) = staged_build_is_trusted(current_exe, pubkey_b64) {
                 log_line(
                     log_path,
                     &format!(
@@ -534,6 +541,10 @@ pub fn run_pending_boot_swap(current_exe: &Path, log_path: &Path, background: bo
 }
 
 #[cfg(test)]
+#[path = "../tests/support/updater_signing.rs"]
+mod updater_signing;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -554,21 +565,31 @@ mod tests {
 
     #[test]
     fn rejects_garbage_signature() {
-        let err = verify_with_embedded_key(b"hello", "not-base64!!").unwrap_err();
+        let err = verify_signature(b"hello", "not-base64!!", UPDATER_PUBKEY_B64).unwrap_err();
         assert_eq!(err, "update_signature_invalid");
     }
 
     #[test]
-    fn verifies_real_minisign_signature_and_rejects_tampering() {
+    fn verifies_a_minisign_signature_and_rejects_tampering_and_other_keys() {
         const PAYLOAD: &[u8] = include_bytes!("../tests/fixtures/signed-artifact.bin");
-        const SIGNATURE_B64: &str = include_str!("../tests/fixtures/signed-artifact.bin.sig.b64");
+        let (pubkey, signature) = updater_signing::sign(PAYLOAD);
 
-        verify_with_embedded_key(PAYLOAD, SIGNATURE_B64.trim()).expect("valid signature");
+        verify_signature(PAYLOAD, &signature, &pubkey).expect("valid signature");
 
         let mut tampered = PAYLOAD.to_vec();
         tampered.push(b'X');
         assert_eq!(
-            verify_with_embedded_key(&tampered, SIGNATURE_B64.trim()).unwrap_err(),
+            verify_signature(&tampered, &signature, &pubkey).unwrap_err(),
+            "update_signature_invalid"
+        );
+
+        let (other_pubkey, _) = updater_signing::sign(PAYLOAD);
+        assert_eq!(
+            verify_signature(PAYLOAD, &signature, &other_pubkey).unwrap_err(),
+            "update_signature_invalid"
+        );
+        assert_eq!(
+            verify_signature(PAYLOAD, &signature, UPDATER_PUBKEY_B64).unwrap_err(),
             "update_signature_invalid"
         );
     }
@@ -616,18 +637,19 @@ mod tests {
     #[test]
     fn a_build_staged_by_an_older_zip_crate_still_passes_the_boot_check() {
         const ZIP: &[u8] = include_bytes!("../tests/fixtures/signed-portable.zip");
-        const ZIP_SIG_B64: &str = include_str!("../tests/fixtures/signed-portable.zip.sig.b64");
         const STAGED_BY_ZIP7: &[u8] =
             include_bytes!("../tests/fixtures/signed-portable.zip7-extracted.exe.bin");
+        let (pubkey, zip_signature) = updater_signing::sign(ZIP);
 
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join("shesh_desktop.exe");
         std::fs::write(&exe, b"OLD").unwrap();
         std::fs::write(staged_package_path(&exe), ZIP).unwrap();
-        std::fs::write(staged_signature_path(&exe), ZIP_SIG_B64.trim()).unwrap();
+        std::fs::write(staged_signature_path(&exe), &zip_signature).unwrap();
         std::fs::write(staged_exe_path(&exe), STAGED_BY_ZIP7).unwrap();
 
-        staged_build_is_trusted(&exe).expect("an exe staged by zip 7.2 must still be trusted");
+        staged_build_is_trusted(&exe, &pubkey)
+            .expect("an exe staged by zip 7.2 must still be trusted");
     }
 
     fn stored_exe_zip() -> Vec<u8> {
@@ -914,7 +936,7 @@ mod tests {
     #[test]
     fn stage_update_verifies_and_writes_next_to_the_exe() {
         const PAYLOAD: &[u8] = include_bytes!("../tests/fixtures/signed-artifact.bin");
-        const SIGNATURE_B64: &str = include_str!("../tests/fixtures/signed-artifact.bin.sig.b64");
+        let (pubkey, signature) = updater_signing::sign(PAYLOAD);
 
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("Code Shesh Portable");
@@ -923,7 +945,7 @@ mod tests {
         std::fs::write(&exe, b"OLD").unwrap();
         let log = update_log_path(&exe);
 
-        let staged = stage_update(PAYLOAD, SIGNATURE_B64.trim(), false, &exe, &log).unwrap();
+        let staged = stage_update(PAYLOAD, &signature, &pubkey, false, &exe, &log).unwrap();
         assert_eq!(staged, dir.join("shesh_desktop.new.exe"));
         assert_eq!(std::fs::read(&staged).unwrap(), PAYLOAD);
         assert!(std::fs::read_to_string(&log)
@@ -935,23 +957,20 @@ mod tests {
         assert_eq!(package, dir.join("shesh_desktop.new.pkg"));
         assert_eq!(sig_path, dir.join("shesh_desktop.new.pkg.sig"));
         assert_eq!(std::fs::read(&package).unwrap(), PAYLOAD);
-        assert_eq!(
-            std::fs::read_to_string(&sig_path).unwrap(),
-            SIGNATURE_B64.trim()
-        );
+        assert_eq!(std::fs::read_to_string(&sig_path).unwrap(), signature);
 
         std::fs::remove_file(&staged).unwrap();
         let mut bad = PAYLOAD.to_vec();
         bad.push(b'X');
         assert_eq!(
-            stage_update(&bad, SIGNATURE_B64.trim(), false, &exe, &log).unwrap_err(),
+            stage_update(&bad, &signature, &pubkey, false, &exe, &log).unwrap_err(),
             "update_signature_invalid"
         );
         assert!(!staged.exists());
 
         const ZIP: &[u8] = include_bytes!("../tests/fixtures/signed-portable.zip");
-        const ZIP_SIG_B64: &str = include_str!("../tests/fixtures/signed-portable.zip.sig.b64");
-        let staged = stage_update(ZIP, ZIP_SIG_B64.trim(), true, &exe, &log).unwrap();
+        let (zip_pubkey, zip_signature) = updater_signing::sign(ZIP);
+        let staged = stage_update(ZIP, &zip_signature, &zip_pubkey, true, &exe, &log).unwrap();
         assert_eq!(std::fs::read(&staged).unwrap().len(), 2048);
         assert_eq!(std::fs::read(&package).unwrap(), ZIP);
     }
@@ -959,7 +978,8 @@ mod tests {
     #[test]
     fn boot_swap_only_trusts_a_correctly_signed_staged_build() {
         const ZIP: &[u8] = include_bytes!("../tests/fixtures/signed-portable.zip");
-        const ZIP_SIG_B64: &str = include_str!("../tests/fixtures/signed-portable.zip.sig.b64");
+        let (pubkey, zip_signature) = updater_signing::sign(ZIP);
+        let (other_pubkey, _) = updater_signing::sign(ZIP);
 
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("Code Shesh Portable");
@@ -969,15 +989,20 @@ mod tests {
         let log = update_log_path(&exe);
         let staged = staged_exe_path(&exe);
 
-        stage_update(ZIP, ZIP_SIG_B64.trim(), true, &exe, &log).unwrap();
-        staged_build_is_trusted(&exe).expect("a correctly staged build must be installable");
-        let trusted = verified_staged_exe_bytes(&exe).unwrap();
+        stage_update(ZIP, &zip_signature, &pubkey, true, &exe, &log).unwrap();
+        staged_build_is_trusted(&exe, &pubkey)
+            .expect("a correctly staged build must be installable");
+        assert_eq!(
+            staged_build_is_trusted(&exe, &other_pubkey).unwrap_err(),
+            "update_signature_invalid"
+        );
+        let trusted = verified_staged_exe_bytes(&exe, &pubkey).unwrap();
         assert_eq!(trusted.len(), 2048);
         assert_eq!(trusted, std::fs::read(&staged).unwrap());
 
         std::fs::write(&staged, b"MZ an attacker's build").unwrap();
         assert_eq!(
-            staged_build_is_trusted(&exe).unwrap_err(),
+            staged_build_is_trusted(&exe, &pubkey).unwrap_err(),
             "update_staged_mismatch"
         );
 
@@ -985,14 +1010,14 @@ mod tests {
         tampered.push(b'X');
         std::fs::write(staged_package_path(&exe), &tampered).unwrap();
         assert_eq!(
-            staged_build_is_trusted(&exe).unwrap_err(),
+            staged_build_is_trusted(&exe, &pubkey).unwrap_err(),
             "update_signature_invalid"
         );
 
         clear_staged_update(&exe);
         std::fs::write(&staged, b"MZ an attacker's build").unwrap();
         assert_eq!(
-            staged_build_is_trusted(&exe).unwrap_err(),
+            staged_build_is_trusted(&exe, &pubkey).unwrap_err(),
             "update_package_missing"
         );
     }

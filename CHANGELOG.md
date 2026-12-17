@@ -1,7 +1,7 @@
 # Changelog: Code Shesh Desktop
 
 <!--
-  FORMAT — this file is machine-parsed by scripts/release.ps1. Keep to it.
+  FORMAT: this file is machine-parsed by scripts/release.ps1. Keep to it.
 
       ## [Unreleased]          <- the only section you ever edit by hand
       ### he
@@ -9,7 +9,7 @@
       ### en
       - one short line per change
 
-      ## [0.1.7] - 2026-07-27  <- written by the release, never by hand
+      ## [0.1.7] - 2026-07-27  <- written in the version pull request
       ### he
       - ...
       ### en
@@ -25,10 +25,10 @@
     * Both ### he and ### en must have at least one bullet or the release stops.
 
   What the release does with it:
-    .\scripts\release.ps1 -Publish   reads [Unreleased] as the release notes,
-                                     then renames it to [<version>] - <date>
-                                     and opens a fresh empty [Unreleased].
-    .\scripts\release.ps1 -Draft     reads it and changes nothing.
+    The version pull request renames [Unreleased] to [<version>] - <date> and
+    opens a fresh empty [Unreleased] above it. The Release workflow publishes
+    the [<version>] section as the release notes and never edits this file.
+    See docs/releasing.md.
   This text is what users see in the update dialog, so write it for them.
 
   Everything inside this comment is invisible to the parser.
