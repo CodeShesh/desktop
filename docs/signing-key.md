@@ -54,8 +54,9 @@ in a checkout cannot be committed by accident.
   file that is still downloadable.
 - The workflow runs on GitHub's hosted runners. Nothing is signed on a personal
   machine.
-- Changing the workflow takes a reviewed pull request into `main`, so the
-  secrets cannot reach new code without the owner's review.
+- Changing the workflow takes a pull request into `main`, which the owner
+  merges. The binding gate is the environment approval: every release run waits
+  for the owner, who sees the run's commit before the secrets are released to it.
 
 ---
 
@@ -142,9 +143,9 @@ The rotation is therefore always two releases, in this order.
    automatically and has to reinstall from the website; that is the cost of the
    rotation and the reason not to hurry step 7.
 
-Keep both keys and both passphrases in the password manager and the offline
-backup during the whole window, labelled by key id and by the release they
-belong to.
+During the whole window keep both key files in the offline backup and both
+passphrases in the password manager, each labelled by key id and by the release
+it belongs to. A key and its passphrase never share a place.
 
 ---
 

@@ -47,7 +47,7 @@ jobs:
         run: cargo install tauri-cli --version "=2.12.6" --locked
 
       - name: Build the installer and the portable zip
-        run: pwsh -NoProfile -File scripts/release.ps1 -Mode Build -ArtifactDir "$env:RUNNER_TEMP\desktop-release"
+        run: ./scripts/release.ps1 -Mode Build -ArtifactDir "$env:RUNNER_TEMP\desktop-release"
 
       # Unsigned, so kept for one day only: long enough for the approval.
       - name: Keep the unsigned files for the release job
@@ -83,7 +83,7 @@ jobs:
 
       - name: Install minisign
         id: minisign
-        run: pwsh -NoProfile -File scripts/install-minisign.ps1 -Destination "$env:RUNNER_TEMP\minisign"
+        run: ./scripts/install-minisign.ps1 -Destination "$env:RUNNER_TEMP\minisign"
 
       - name: Fetch the unsigned files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -95,16 +95,16 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pwsh -NoProfile -File scripts/release.ps1 -Mode Sign -ArtifactDir "$env:RUNNER_TEMP\desktop-release"
+        run: ./scripts/release.ps1 -Mode Sign -ArtifactDir "$env:RUNNER_TEMP\desktop-release"
 
       - name: Verify the signatures
         env:
           MINISIGN: ${{ steps.minisign.outputs.path }}
-        run: pwsh -NoProfile -File scripts/release.ps1 -Mode Verify -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN
+        run: ./scripts/release.ps1 -Mode Verify -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN
 
       - name: Publish
         env:
           MINISIGN: ${{ steps.minisign.outputs.path }}
           SHESH_PUBLISH_KEY: ${{ secrets.SHESH_PUBLISH_KEY }}
           SHESH_SERVER_URL: ${{ secrets.SHESH_SERVER_URL }}
-        run: pwsh -NoProfile -File scripts/release.ps1 -Mode Publish -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN -Server $env:SHESH_SERVER_URL
+        run: ./scripts/release.ps1 -Mode Publish -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN -Server $env:SHESH_SERVER_URL
