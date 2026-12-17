@@ -44,6 +44,7 @@ Breaking one is a defect.
 
 ## Public repository rules
 
+- Pull request text, commit messages, issues and comments are in English only. The Hebrew summary that the Shesh monorepo asks for does not apply here.
 - Pull request text, commit messages and issues never describe a vulnerability that is not fixed and released. A security fix goes through a private GitHub security advisory and is disclosed after the release.
 - Never name internal hosts, private servers or customers. A server address in a test, an example or a document is `https://shesh.net` or an `example.test` name.
 - A dependency, a GitHub Action or a toolchain version is adopted only after it has been public for at least seven days. Dependabot's `cooldown` enforces this for version updates, but not for security updates, so a security-update pull request merges only when the new version has been public for seven days.
