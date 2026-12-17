@@ -1,0 +1,26 @@
+# Rust / Cargo build artifacts
+/src-tauri/target/
+**/*.rs.bk
+
+# Tauri generated
+/src-tauri/gen/
+
+# Node (future UI wave)
+node_modules/
+dist/
+
+# Local vault/test files
+*.vault
+*.vault.tmp
+*.vault.bak
+
+# Updater signing keys — NEVER commit the private key
+/src-tauri/keys/
+*.key
+
+# Per-machine release settings (scripts/release.ps1). They hold live publish
+# keys. The tracked template is scripts/release.config.example.json.
+/scripts/release.config.json
+
+# Packaged distributables (scripts/package-releases.ps1): build output.
+/releases/

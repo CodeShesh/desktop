@@ -1,0 +1,1372 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Code Shesh</title>
+    <script src="theme-boot.js"></script>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="bg-glow" aria-hidden="true"></div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div id="screen-capture-cue" class="screen-capture-cue hidden" role="status" aria-live="polite">
+      <span class="scan-busy-spinner" aria-hidden="true"></span>
+      <span data-i18n="credential.qrCapturing"></span>
+    </div>
+
+    <div id="update-banner" class="update-banner hidden" role="status">
+      <div class="update-banner-row">
+        <span class="update-banner-text" id="update-banner-text"></span>
+        <button type="button" class="update-notes-toggle hidden" id="update-banner-notes-toggle"
+                aria-expanded="false" aria-controls="update-banner-notes" data-i18n-title="updates.whatsNewTitle">
+          <span data-i18n="updates.whatsNew"></span>
+          <svg viewBox="0 0 24 24" class="ic update-notes-chevron"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="update-banner-progress hidden" id="update-banner-progress">
+          <div class="update-progress-track"><div class="update-progress-bar" id="update-banner-progress-bar"></div></div>
+        </div>
+        <button type="button" class="update-banner-btn" id="update-banner-now" data-i18n="updates.updateNow"></button>
+        <button type="button" class="update-banner-x" id="update-banner-dismiss" data-i18n-title="common.cancel">✕</button>
+      </div>
+      <div class="update-notes-wrap" id="update-banner-notes" role="region">
+        <div class="update-notes-body" id="update-banner-notes-body" dir="auto"></div>
+      </div>
+    </div>
+
+    <section id="screen-firstrun" class="screen">
+      <div class="auth-container">
+        <div class="pill-toggle lang-toggle" id="firstrun-lang">
+          <button type="button" data-lang="he">עברית</button>
+          <button type="button" data-lang="en">English</button>
+        </div>
+        <div class="pill-toggle theme-toggle" id="firstrun-theme">
+          <button type="button" data-theme-set="light" data-i18n-title="firstrun.themeLight" data-i18n-aria-label="firstrun.themeLight">
+            <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
+          </button>
+          <button type="button" data-theme-set="dark" data-i18n-title="firstrun.themeDark" data-i18n-aria-label="firstrun.themeDark">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+          </button>
+        </div>
+        <div class="brand">
+          <img src="assets/logo.png" alt="" class="brand-logo" width="72" height="72" />
+          <h1 data-i18n="app.name">Code Shesh</h1>
+        </div>
+        <h2 class="auth-title" data-i18n="firstrun.title"></h2>
+        <p class="auth-subtitle" data-i18n="firstrun.subtitle"></p>
+        <div class="firstrun-choices">
+          <button type="button" class="btn-primary" id="firstrun-account">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span data-i18n="firstrun.account"></span>
+          </button>
+          <button type="button" class="btn-secondary" id="firstrun-local">
+            <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span data-i18n="firstrun.local"></span>
+          </button>
+        </div>
+        <p class="firstrun-hint" data-i18n="firstrun.hint"></p>
+      </div>
+    </section>
+
+    <section id="screen-connect" class="screen">
+      <div class="auth-container">
+        <div class="brand">
+          <img src="assets/logo.png" alt="" class="brand-logo" width="72" height="72" />
+          <h1 data-i18n="app.name">Code Shesh</h1>
+        </div>
+        <h2 class="auth-title" data-i18n="connect.title"></h2>
+
+        <div id="connect-idle">
+          <p class="auth-subtitle" data-i18n="connect.subtitle"></p>
+          <button type="button" class="advanced-toggle" id="connect-advanced-toggle">
+            <span data-i18n="connect.advanced"></span>
+            <svg viewBox="0 0 24 24" class="ic chevron"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="advanced-panel hidden" id="connect-advanced-panel">
+            <label class="field-label" data-i18n="connect.serverUrl"></label>
+            <div class="input-group">
+              <input type="text" id="connect-server" spellcheck="false" data-i18n-placeholder="connect.serverPlaceholder" />
+            </div>
+          </div>
+          <div class="error-msg hidden" id="connect-error"></div>
+          <button type="button" class="btn-primary" id="connect-start">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-label" data-i18n="connect.startBtn"></span>
+          </button>
+          <button type="button" class="btn-ghost" id="connect-back" data-i18n="common.back"></button>
+        </div>
+
+        <div id="connect-waiting" class="hidden">
+          <div class="connect-spinner"></div>
+          <p class="auth-subtitle" data-i18n="connect.waiting"></p>
+          <p class="firstrun-hint" data-i18n="connect.waitingHint"></p>
+          <button type="button" class="btn-ghost" id="connect-cancel" data-i18n="common.cancel"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-create" class="screen">
+      <div class="auth-container">
+        <div class="brand">
+          <img src="assets/logo.png" alt="" class="brand-logo" width="72" height="72" />
+          <h1 data-i18n="app.name">Code Shesh</h1>
+        </div>
+        <h2 class="auth-title" data-i18n="create.title"></h2>
+        <p class="auth-subtitle" data-i18n="create.subtitle"></p>
+        <form id="create-form" autocomplete="off">
+          <div class="input-group">
+            <input type="password" id="create-pw" data-i18n-placeholder="create.passwordPlaceholder" />
+            <button type="button" class="reveal-toggle" id="create-pw-toggle" data-i18n-title="common.showPassword" tabindex="-1">
+              <svg viewBox="0 0 24 24" class="ic eye-open"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div class="strength-meter">
+            <div class="strength-segs" id="strength-segs">
+              <span></span><span></span><span></span><span></span>
+            </div>
+            <div class="strength-hint" id="strength-hint"></div>
+          </div>
+          <div class="strength-warning hidden" id="strength-warning" role="status"></div>
+          <div class="input-group">
+            <input type="password" id="create-pw2" data-i18n-placeholder="create.confirmPlaceholder" />
+          </div>
+          <div class="notice-box notice-warning">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+            <span data-i18n="create.warning"></span>
+          </div>
+          <div class="error-msg hidden" id="create-error"></div>
+          <button type="submit" class="btn-primary" id="create-submit">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-label" data-i18n="create.submit"></span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <section id="screen-unlock" class="screen">
+      <div class="auth-container" id="unlock-container">
+        <div class="pill-toggle lang-toggle" id="unlock-lang">
+          <button type="button" data-lang="he">עברית</button>
+          <button type="button" data-lang="en">English</button>
+        </div>
+        <div class="pill-toggle theme-toggle" id="unlock-theme">
+          <button type="button" data-theme-set="light" data-i18n-title="firstrun.themeLight" data-i18n-aria-label="firstrun.themeLight">
+            <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
+          </button>
+          <button type="button" data-theme-set="dark" data-i18n-title="firstrun.themeDark" data-i18n-aria-label="firstrun.themeDark">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+          </button>
+        </div>
+        <div class="brand">
+          <img src="assets/logo.png" alt="" class="brand-logo pulse" width="76" height="76" />
+          <h1 data-i18n="app.name">Code Shesh</h1>
+        </div>
+        <h2 class="auth-title" data-i18n="unlock.title"></h2>
+        <p class="auth-subtitle" data-i18n="unlock.subtitle"></p>
+        <form id="unlock-form" autocomplete="off">
+          <div class="input-group">
+            <input type="password" id="unlock-pw" data-i18n-placeholder="unlock.passwordPlaceholder" />
+            <button type="button" class="reveal-toggle" id="unlock-pw-toggle" data-i18n-title="common.showPassword" tabindex="-1">
+              <svg viewBox="0 0 24 24" class="ic eye-open"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div class="error-msg hidden" id="unlock-error"></div>
+          <button type="submit" class="btn-primary" id="unlock-submit">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-label" data-i18n="unlock.submit"></span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <section id="screen-main" class="screen">
+      <div class="codes-header">
+        <div class="header-top">
+          <div class="header-logo">
+            <img src="assets/logo.png" alt="" width="26" height="26" />
+            <span class="header-title" data-i18n="app.name"></span>
+          </div>
+          <div class="header-sync">
+            <button type="button" class="sync-chip" id="sync-chip" data-state="local" title="">
+              <span class="sync-chip-dot"></span>
+              <span class="sync-chip-spinner" aria-hidden="true"></span>
+              <span class="sync-chip-label" id="sync-chip-label"></span>
+            </button>
+            <span class="sync-chip-time hidden" id="sync-chip-time"></span>
+            <button type="button" class="header-connect-btn hidden" id="header-connect"
+                    data-i18n="sync.connect" data-i18n-title="sync.connectHint"></button>
+          </div>
+        </div>
+        <div class="search-container">
+          <div class="clearable-input">
+            <input type="text" id="search-input" data-i18n-placeholder="codes.search" />
+            <button type="button" class="input-clear hidden" id="search-clear" data-i18n-title="common.clear" tabindex="-1">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="header-actions">
+            <button class="icon-btn" id="btn-lock" data-i18n-title="codes.lockVault">
+              <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </button>
+            <button class="icon-btn" id="btn-edit-toggle" data-i18n-title="codes.editMode">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
+            <button class="icon-btn" id="btn-select-toggle" data-i18n-title="codes.selectMode">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            </button>
+            <button class="icon-btn" id="btn-settings" data-i18n-title="codes.settings">
+              <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="folder-pills-row">
+          <div class="folder-pills-wrap" id="folder-pills-wrap">
+            <div class="folder-pills" id="folder-pills"></div>
+          </div>
+          <button type="button" class="folder-manage-btn org-toggle-btn hidden"
+                  id="btn-org-collections" aria-pressed="false"></button>
+          <button type="button" class="folder-manage-btn" id="btn-folders"
+                  data-i18n-title="codes.manageFolders" data-i18n-aria-label="codes.manageFolders">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><path d="M18.4 12.6a1.9 1.9 0 0 1 2.7 2.7L16.5 20l-3 .8.8-3Z"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="org-collection-hint hidden" id="org-collection-hint">
+        <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4M10 10h4M10 14h4M10 18h4"/></svg>
+        <span data-hint></span>
+      </div>
+      <div class="folder-empty hidden" id="folder-empty" data-i18n="codes.folderEmpty"></div>
+      <div class="codes-list" id="codes-list"></div>
+      <div class="codes-empty hidden" id="codes-empty">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <div class="empty-title" data-i18n="codes.empty"></div>
+        <div class="empty-desc" data-i18n="codes.emptyDesc"></div>
+        <button class="btn-primary empty-cta" id="empty-add-btn">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-i18n="codes.add"></span>
+        </button>
+      </div>
+      <div class="codes-empty hidden" id="search-empty">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" class="ic"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </div>
+        <div class="empty-title" data-i18n="codes.searchEmpty"></div>
+        <div class="empty-desc" data-i18n="codes.searchEmptyDesc"></div>
+      </div>
+      <div class="codes-empty hidden" id="server-check-wall">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg>
+        </div>
+        <div class="empty-title" id="server-check-title"></div>
+        <div class="empty-desc" id="server-check-desc"></div>
+        <div class="empty-desc" id="server-check-kept"></div>
+        <div class="empty-desc" id="server-check-last"></div>
+        <button class="btn-primary empty-cta" id="server-check-retry">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span id="server-check-retry-label"></span>
+        </button>
+        <div class="empty-desc hidden" id="server-check-note"></div>
+      </div>
+      <button class="fab" id="fab-add" data-i18n-title="codes.add">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <div class="bulk-bar hidden" id="bulk-bar" role="toolbar">
+        <div class="bulk-bar-top">
+          <div class="bulk-count-wrap">
+            <span class="bulk-count" id="bulk-count">0</span>
+            <span class="bulk-count-label" id="bulk-count-label"></span>
+          </div>
+          <div class="bulk-pick-actions">
+            <button type="button" class="bulk-mini-btn" id="bulk-select-all" data-i18n="codes.bulk.selectAll"></button>
+            <button type="button" class="bulk-mini-btn" id="bulk-clear" data-i18n="codes.bulk.clear"></button>
+          </div>
+        </div>
+        <div class="bulk-bar-actions">
+          <button type="button" class="bulk-btn" id="bulk-folders">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+            <span data-i18n="codes.bulk.folders"></span>
+            <svg viewBox="0 0 24 24" class="ic caret"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <button type="button" class="bulk-btn hidden" id="bulk-phones">
+            <svg viewBox="0 0 24 24" class="ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+            <span data-i18n="codes.bulk.phones"></span>
+            <svg viewBox="0 0 24 24" class="ic caret"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <button type="button" class="bulk-btn danger" id="bulk-delete">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            <span data-i18n="codes.bulk.delete"></span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-edit" class="screen">
+      <div class="screen-header">
+        <button class="icon-btn" id="edit-back" data-i18n-title="common.back">
+          <svg viewBox="0 0 24 24" class="ic back-ic"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h2 id="edit-title" data-i18n="credential.addTitle"></h2>
+      </div>
+      <form id="edit-form" class="edit-form" autocomplete="off">
+        <div class="info-box hidden" id="edit-shared-notice">
+          <svg viewBox="0 0 24 24" class="ic" aria-hidden="true">
+            <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/>
+            <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/>
+            <path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/>
+            <path d="M10 6h4M10 10h4M10 14h4M10 18h4"/>
+          </svg>
+          <span id="edit-shared-notice-text"></span>
+        </div>
+
+        <label class="field-label" data-i18n="credential.label"></label>
+        <div class="input-group">
+          <input type="text" id="f-label" data-i18n-placeholder="credential.labelPlaceholder" />
+        </div>
+
+        <label class="field-label" data-i18n="credential.account"></label>
+        <div class="input-group">
+          <input type="text" id="f-account" data-i18n-placeholder="credential.accountPlaceholder" />
+        </div>
+
+        <label class="field-label" data-i18n="credential.secret"></label>
+        <p class="field-hint" id="secret-hint" data-i18n="credential.secretHint"></p>
+        <div class="input-group with-btn">
+          <input type="text" id="f-secret" data-i18n-placeholder="credential.secretPlaceholder" spellcheck="false" />
+          <button type="button" class="inline-btn" id="f-paste" data-i18n="credential.paste"></button>
+        </div>
+        <div class="qr-actions">
+          <button type="button" class="qr-btn" id="qr-scan">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <svg viewBox="0 0 24 24" class="ic"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M3 12h18"/></svg>
+            <span class="qr-btn-label" data-i18n="credential.qrScanScreen"></span>
+          </button>
+          <button type="button" class="qr-btn" id="qr-pick">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+            <span class="qr-btn-label" data-i18n="credential.qrPickImage"></span>
+          </button>
+          <button type="button" class="qr-btn" id="qr-paste">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <svg viewBox="0 0 24 24" class="ic"><path d="M9 3h6a1 1 0 0 1 1 1v1H8V4a1 1 0 0 1 1-1Z"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>
+            <span class="qr-btn-label" data-i18n="credential.qrPasteImage"></span>
+          </button>
+        </div>
+
+        <label class="field-label" data-i18n="credential.logo"></label>
+        <div class="logo-picker">
+          <div class="logo-picker-head">
+            <span class="logo-preview" id="logo-preview" aria-hidden="true"></span>
+            <div class="input-group clearable-input">
+              <input type="text" id="logo-search" data-i18n-placeholder="credential.logoSearch" />
+              <button type="button" class="input-clear hidden" id="logo-search-clear" data-i18n-title="common.clear" tabindex="-1">
+                <svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="logo-grid" id="logo-grid"></div>
+          <div class="logo-grid-more hidden" id="logo-grid-more"></div>
+        </div>
+
+        <button type="button" class="advanced-toggle" id="advanced-toggle">
+          <span data-i18n="credential.advanced"></span>
+          <svg viewBox="0 0 24 24" class="ic chevron"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="advanced-panel hidden" id="advanced-panel">
+          <div class="adv-row">
+            <label class="field-label" data-i18n="credential.algorithm"></label>
+            <select id="f-algorithm" class="select">
+              <option value="SHA1">SHA1</option>
+              <option value="SHA256">SHA256</option>
+              <option value="SHA512">SHA512</option>
+            </select>
+          </div>
+          <div class="adv-row">
+            <label class="field-label" data-i18n="credential.digits"></label>
+            <select id="f-digits" class="select">
+              <option value="6">6</option>
+              <option value="7">7</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+          <div class="adv-row">
+            <label class="field-label" data-i18n="credential.period"></label>
+            <input type="number" id="f-period" class="select" min="1" value="30" />
+          </div>
+        </div>
+
+        <div class="phone-assoc hidden" id="phone-assoc-section">
+          <label class="field-label" data-i18n="credential.phones"></label>
+          <p class="field-hint" data-i18n="credential.phonesHint"></p>
+          <div class="tag-picker" id="phone-picker">
+            <div class="tag-chips" id="phone-assoc-list"></div>
+            <div class="tag-dropdown hidden" id="phone-assoc-dropdown">
+              <input type="text" id="phone-assoc-search" class="tag-dropdown-search"
+                     data-i18n-placeholder="credential.phoneSearch" spellcheck="false" />
+              <div class="tag-dropdown-list" id="phone-assoc-options"></div>
+            </div>
+          </div>
+        </div>
+
+        <label class="field-label" data-i18n="credential.folders"></label>
+        <div class="tag-picker" id="folder-picker">
+          <div class="tag-chips" id="folder-chips"></div>
+          <div class="tag-dropdown hidden" id="folder-dropdown">
+            <input type="text" id="folder-search" class="tag-dropdown-search"
+                   data-i18n-placeholder="credential.folderSearch" spellcheck="false" />
+            <div class="tag-dropdown-hint" data-i18n="credential.folderCreateHint"></div>
+            <div class="tag-dropdown-list" id="folder-options"></div>
+          </div>
+        </div>
+
+        <div class="error-msg hidden" id="edit-error"></div>
+
+        <div class="edit-actions">
+          <button type="submit" class="btn-primary" id="edit-save" data-i18n="credential.save"></button>
+          <button type="button" class="btn-ghost hidden" id="edit-reveal" data-i18n="credential.reveal"></button>
+          <button type="button" class="btn-danger hidden" id="edit-delete" data-i18n="credential.delete"></button>
+          <button type="button" class="btn-ghost" id="edit-cancel" data-i18n="common.cancel"></button>
+        </div>
+      </form>
+    </section>
+
+    <section id="screen-settings" class="screen">
+      <div class="screen-header">
+        <button class="icon-btn" id="settings-back" data-i18n-title="common.back">
+          <svg viewBox="0 0 24 24" class="ic back-ic"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h2 data-i18n="settings.title"></h2>
+      </div>
+      <div class="settings-list">
+        <div class="settings-top">
+          <div class="settings-user hidden" id="settings-user">
+            <span class="settings-user-avatar">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </span>
+            <span class="settings-user-text">
+              <span class="settings-user-email" id="settings-user-email" dir="ltr"></span>
+              <span class="settings-user-sub" id="settings-user-sub"></span>
+            </span>
+            <span class="account-actions">
+              <button type="button" class="account-action-btn" id="sync-now-btn"
+                      data-i18n-title="settings.syncNow" data-i18n-aria-label="settings.syncNow">
+                <svg viewBox="0 0 24 24" class="ic"><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-7.7-4.4"/><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 7.7 4.4"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/></svg>
+              </button>
+              <button type="button" class="account-action-btn danger" id="disconnect-btn"
+                      data-i18n-title="settings.disconnect" data-i18n-aria-label="settings.disconnect">
+                <svg viewBox="0 0 24 24" class="ic"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><path d="M12 2v10"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="settings-sublabel policy-note hidden" id="account-link-policy-note" data-i18n="policy.accountLinkRequired"></div>
+          <div class="settings-local hidden" id="settings-local">
+            <div class="settings-sublabel" data-i18n="settings.localOnlyDesc"></div>
+            <button class="btn-primary" id="connect-account-btn" data-i18n="settings.connectAccount"></button>
+          </div>
+          <button type="button" class="lock-vault-btn" id="lock-now-btn">
+            <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span data-i18n="settings.lockVault"></span>
+          </button>
+        </div>
+
+        <div class="accordion" id="settings-accordion">
+          <section class="acc-item" data-section="data">
+            <button type="button" class="acc-head" id="acc-head-data" aria-expanded="false" aria-controls="acc-panel-data">
+              <svg viewBox="0 0 24 24" class="ic acc-ic"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>
+              <span class="acc-title" data-i18n="settings.secData"></span>
+              <svg viewBox="0 0 24 24" class="ic acc-chevron"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="acc-panel" id="acc-panel-data" role="region" aria-labelledby="acc-head-data">
+              <div class="acc-body">
+                <div class="settings-group">
+                  <div class="settings-sublabel" data-i18n="exportImport.desc"></div>
+                  <button type="button" class="btn-secondary" id="export-open" data-i18n="exportImport.exportBtn"></button>
+                  <div class="settings-sublabel policy-note hidden" id="export-policy-note" data-i18n="policy.exportForbidden"></div>
+                  <button type="button" class="btn-secondary" id="import-open" data-i18n="exportImport.importBtn"></button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="acc-item" data-section="security">
+            <button type="button" class="acc-head" id="acc-head-security" aria-expanded="false" aria-controls="acc-panel-security">
+              <svg viewBox="0 0 24 24" class="ic acc-ic"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+              <span class="acc-title" data-i18n="settings.security"></span>
+              <svg viewBox="0 0 24 24" class="ic acc-chevron"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="acc-panel" id="acc-panel-security" role="region" aria-labelledby="acc-head-security">
+              <div class="acc-body">
+                <div class="settings-group">
+                  <button type="button" class="btn-secondary" id="change-pw-open" data-i18n="settings.changePassword"></button>
+                  <form id="change-pw-form" class="change-pw-form hidden" autocomplete="off">
+                    <div class="input-group">
+                      <input type="password" id="cp-current" data-i18n-placeholder="settings.currentPassword" />
+                    </div>
+                    <div class="input-group">
+                      <input type="password" id="cp-new" data-i18n-placeholder="settings.newPassword" />
+                    </div>
+                    <div class="strength-meter">
+                      <div class="strength-segs" id="cp-strength-segs">
+                        <span></span><span></span><span></span><span></span>
+                      </div>
+                      <div class="strength-hint" id="cp-strength-hint"></div>
+                    </div>
+                    <div class="strength-warning hidden" id="cp-strength-warning" role="status"></div>
+                    <div class="input-group">
+                      <input type="password" id="cp-confirm" data-i18n-placeholder="settings.confirmPassword" />
+                    </div>
+                    <div class="error-msg hidden" id="cp-error"></div>
+                    <div class="success-msg hidden" id="cp-success" data-i18n="settings.passwordChanged"></div>
+                    <div class="change-pw-actions">
+                      <button type="button" class="btn-ghost" id="change-pw-cancel" data-i18n="common.cancel"></button>
+                      <button type="submit" class="btn-secondary" data-i18n="settings.changeBtn"></button>
+                    </div>
+                  </form>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-label" data-i18n="settings.autoLock"></div>
+                  <select id="autolock-select" class="select">
+                    <option value="1" data-i18n="settings.autoLock1"></option>
+                    <option value="5" data-i18n="settings.autoLock5"></option>
+                    <option value="15" data-i18n="settings.autoLock15"></option>
+                    <option value="30" data-i18n="settings.autoLock30"></option>
+                    <option value="0" data-i18n="settings.autoLockNever"></option>
+                  </select>
+                  <div class="settings-sublabel policy-note hidden" id="autolock-policy-note"></div>
+                </div>
+                <div class="settings-group">
+                  <label class="settings-toggle" for="clipboard-clear-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="settings.clipboardClear"></div>
+                      <div class="settings-sublabel" data-i18n="settings.clipboardClearDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="clipboard-clear-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="acc-item" data-section="display">
+            <button type="button" class="acc-head" id="acc-head-display" aria-expanded="false" aria-controls="acc-panel-display">
+              <svg viewBox="0 0 24 24" class="ic acc-ic"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+              <span class="acc-title" data-i18n="settings.secDisplay"></span>
+              <svg viewBox="0 0 24 24" class="ic acc-chevron"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="acc-panel" id="acc-panel-display" role="region" aria-labelledby="acc-head-display">
+              <div class="acc-body">
+                <div class="settings-group">
+                  <div class="settings-label" data-i18n="settings.theme"></div>
+                  <select id="theme-select" class="select">
+                    <option value="system" data-i18n="settings.themeSystem"></option>
+                    <option value="dark" data-i18n="settings.themeDark"></option>
+                    <option value="light" data-i18n="settings.themeLight"></option>
+                  </select>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-label" data-i18n="settings.language"></div>
+                  <select id="lang-select" class="select">
+                    <option value="sync" data-i18n="settings.langSync"></option>
+                    <option value="he" data-i18n="settings.hebrew"></option>
+                    <option value="en" data-i18n="settings.english"></option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="acc-item" data-section="general">
+            <button type="button" class="acc-head" id="acc-head-general" aria-expanded="false" aria-controls="acc-panel-general">
+              <svg viewBox="0 0 24 24" class="ic acc-ic"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+              <span class="acc-title" data-i18n="settings.secGeneral"></span>
+              <svg viewBox="0 0 24 24" class="ic acc-chevron"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="acc-panel" id="acc-panel-general" role="region" aria-labelledby="acc-head-general">
+              <div class="acc-body">
+                <div class="settings-group">
+                  <label class="settings-toggle" for="autostart-toggle" id="autostart-row">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="settings.autostart"></div>
+                      <div class="settings-sublabel" data-i18n="settings.autostartDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="autostart-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="settings-toggle" for="close-tray-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="settings.closeToTray"></div>
+                      <div class="settings-sublabel" data-i18n="settings.closeToTrayDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="close-tray-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                  <div class="settings-field">
+                    <div class="settings-sublabel-strong" data-i18n="settings.hotkey"></div>
+                    <div class="settings-sublabel" data-i18n="settings.hotkeyDesc"></div>
+                    <select id="hotkey-select" class="select">
+                      <option value="Ctrl+Shift+6">Ctrl + Shift + 6</option>
+                      <option value="Ctrl+Shift+K">Ctrl + Shift + K</option>
+                      <option value="Ctrl+Alt+6">Ctrl + Alt + 6</option>
+                      <option value="" data-i18n="settings.hotkeyOff"></option>
+                    </select>
+                  </div>
+                  <label class="settings-toggle" for="autotype-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="settings.autotype"></div>
+                      <div class="settings-sublabel" data-i18n="settings.autotypeDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="autotype-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="settings-toggle" for="autotype-enter-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="settings.autotypeEnter"></div>
+                      <div class="settings-sublabel" data-i18n="settings.autotypeEnterDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="autotype-enter-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="acc-item" data-section="updates">
+            <button type="button" class="acc-head" id="acc-head-updates" aria-expanded="false" aria-controls="acc-panel-updates">
+              <svg viewBox="0 0 24 24" class="ic acc-ic"><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-7.9-4.7"/><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 7.9 4.7"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/></svg>
+              <span class="acc-title" data-i18n="updates.title"></span>
+              <svg viewBox="0 0 24 24" class="ic acc-chevron"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="acc-panel" id="acc-panel-updates" role="region" aria-labelledby="acc-head-updates">
+              <div class="acc-body">
+                <div class="settings-group">
+                  <div class="settings-row-inline">
+                    <span class="settings-sublabel" data-i18n="updates.currentVersion"></span>
+                    <span class="settings-value" id="update-current-version" dir="ltr">0.1.0</span>
+                  </div>
+                  <div class="settings-sublabel hidden" id="update-from-server"></div>
+                  <button type="button" class="btn-secondary" id="update-check-btn" data-i18n="updates.checkBtn"></button>
+                  <div class="settings-sublabel hidden" id="update-status"></div>
+                  <div class="update-progress hidden" id="update-progress">
+                    <div class="update-progress-text" id="update-progress-text"></div>
+                    <div class="update-progress-track"><div class="update-progress-bar" id="update-progress-bar"></div></div>
+                  </div>
+                  <div class="update-available hidden" id="update-available-panel">
+                    <div class="settings-sublabel-strong" id="update-available-title"></div>
+                    <button type="button" class="update-notes-toggle hidden" id="update-notes-toggle"
+                            aria-expanded="false" aria-controls="update-notes" data-i18n-title="updates.whatsNewTitle">
+                      <span data-i18n="updates.whatsNew"></span>
+                      <svg viewBox="0 0 24 24" class="ic update-notes-chevron"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                    <div class="update-notes-wrap" id="update-notes" role="region">
+                      <div class="update-notes-body" id="update-notes-body" dir="auto"></div>
+                    </div>
+                    <div class="update-actions">
+                      <button type="button" class="btn-ghost" id="update-later-btn" data-i18n="updates.later"></button>
+                      <button type="button" class="btn-primary" id="update-now-btn" data-i18n="updates.updateNow"></button>
+                    </div>
+                  </div>
+                  <label class="settings-toggle" for="update-autocheck-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="updates.autoCheck"></div>
+                      <div class="settings-sublabel" data-i18n="updates.autoCheckDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="update-autocheck-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="settings-toggle" for="update-beta-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="updates.beta"></div>
+                      <div class="settings-sublabel" data-i18n="updates.betaDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="update-beta-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="acc-item" data-section="about">
+            <button type="button" class="acc-head" id="acc-head-about" aria-expanded="false" aria-controls="acc-panel-about">
+              <svg viewBox="0 0 24 24" class="ic acc-ic"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+              <span class="acc-title" data-i18n="settings.secAbout"></span>
+              <svg viewBox="0 0 24 24" class="ic acc-chevron"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="acc-panel" id="acc-panel-about" role="region" aria-labelledby="acc-head-about">
+              <div class="acc-body">
+                <div class="settings-group">
+                  <div class="settings-row-inline">
+                    <span class="settings-sublabel" data-i18n="settings.version"></span>
+                    <span class="settings-value" id="app-version" dir="ltr">0.1.0</span>
+                  </div>
+                  <div class="settings-row-inline">
+                    <span class="settings-sublabel" data-i18n="settings.storage"></span>
+                    <span class="settings-value" id="storage-mode"></span>
+                  </div>
+                  <div class="settings-sublabel" data-i18n="settings.dataPath"></div>
+                  <div class="settings-path" id="data-path"></div>
+                  <button type="button" class="install-id-row" id="install-id-row" data-i18n-title="settings.installIdCopy">
+                    <span class="install-id-label" data-i18n="settings.installId"></span>
+                    <span class="install-id-value" id="install-id-value" dir="ltr"></span>
+                  </button>
+                </div>
+                <div class="settings-group">
+                  <label class="settings-toggle" for="analytics-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="settings.analytics"></div>
+                      <div class="settings-sublabel" data-i18n="settings.analyticsDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="analytics-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                  <label class="settings-toggle" for="crash-toggle">
+                    <div class="settings-toggle-text">
+                      <div class="settings-sublabel-strong" data-i18n="settings.crash"></div>
+                      <div class="settings-sublabel" data-i18n="settings.crashDesc"></div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="crash-toggle" />
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="settings-footer">
+          <span data-i18n="settings.version"></span>
+          <span id="settings-footer-version" dir="ltr"></span>
+          <span class="settings-footer-sep" aria-hidden="true">·</span>
+          <span id="settings-footer-install"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-phones" class="screen">
+      <div class="tab-header">
+        <div class="tab-title-row">
+          <svg viewBox="0 0 24 24" class="ic tab-title-ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+          <h2 data-i18n="phones.title"></h2>
+        </div>
+        <p class="tab-subtitle" data-i18n="phones.subtitle"></p>
+      </div>
+      <div class="tab-body">
+        <div id="phones-loading" class="tab-center hidden">
+          <div class="connect-spinner"></div>
+        </div>
+        <div id="phones-empty" class="tab-center hidden">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" class="ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+          </div>
+          <div class="empty-title" data-i18n="phones.empty"></div>
+        </div>
+        <div id="phones-error" class="tab-center hidden">
+          <div class="error-msg" id="phones-error-text"></div>
+          <button type="button" class="btn-secondary" id="phones-retry" data-i18n="phones.retry"></button>
+        </div>
+        <div id="phones-list" class="phones-list"></div>
+        <div class="info-box" id="phones-info">
+          <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          <span data-i18n="phones.infoDesc"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-account" class="screen">
+      <div class="tab-header">
+        <div class="tab-title-row">
+          <svg viewBox="0 0 24 24" class="ic tab-title-ic"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <h2 data-i18n="account.title"></h2>
+        </div>
+      </div>
+      <div class="tab-body">
+        <div id="account-loading" class="tab-center hidden">
+          <div class="connect-spinner"></div>
+        </div>
+        <div id="account-error" class="tab-center hidden">
+          <div class="error-msg" data-i18n="account.loadError"></div>
+          <button type="button" class="btn-secondary" id="account-retry" data-i18n="account.retry"></button>
+        </div>
+        <div id="account-content" class="account-content hidden">
+          <div class="account-card">
+            <div class="account-info-row">
+              <span class="account-info-label">
+                <svg viewBox="0 0 24 24" class="ic"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                <span data-i18n="account.email"></span>
+              </span>
+              <span class="account-info-val" id="account-email-val" dir="ltr">·</span>
+            </div>
+            <div class="account-info-row">
+              <span class="account-info-label">
+                <svg viewBox="0 0 24 24" class="ic"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <span data-i18n="account.plan"></span>
+              </span>
+              <span class="account-info-val" id="account-plan-val">·</span>
+            </div>
+          </div>
+
+          <div class="account-section">
+            <h3 class="section-title">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+              <span data-i18n="account.limitsUsage"></span>
+            </h3>
+            <div class="limit-card">
+              <div class="limit-info">
+                <span class="limit-label">
+                  <svg viewBox="0 0 24 24" class="ic"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+                  <span data-i18n="account.limitCodes"></span>
+                </span>
+                <span class="limit-value" id="account-codes-text">· / ·</span>
+              </div>
+              <div class="progress-bg">
+                <div class="progress-bar progress-codes" id="account-codes-bar"></div>
+              </div>
+              <p class="limit-over-note hidden" id="account-codes-over"></p>
+            </div>
+            <div class="limit-card">
+              <div class="limit-info">
+                <span class="limit-label">
+                  <svg viewBox="0 0 24 24" class="ic"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z"/></svg>
+                  <span data-i18n="account.limitPhones"></span>
+                </span>
+                <span class="limit-value" id="account-phones-text">· / ·</span>
+              </div>
+              <div class="progress-bg">
+                <div class="progress-bar progress-phones" id="account-phones-bar"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="account-section">
+            <h3 class="section-title">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M21 21v-5h-5"/></svg>
+              <span data-i18n="account.syncTitle"></span>
+            </h3>
+            <div class="account-card">
+              <div class="account-info-row">
+                <span class="account-info-label" data-i18n="account.status"></span>
+                <span class="account-info-val account-linked-badge" data-i18n="account.linked"></span>
+              </div>
+              <div class="account-info-row">
+                <span class="account-info-label" data-i18n="account.lastSync"></span>
+                <span class="account-info-val" id="account-lastsync-val">·</span>
+              </div>
+            </div>
+            <button type="button" class="btn-secondary account-full-btn" id="account-sync-btn">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span class="btn-label" data-i18n="account.syncNow"></span>
+            </button>
+            <button type="button" class="btn-danger account-full-btn" id="account-disconnect-btn" data-i18n="account.disconnect"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <nav id="bottom-nav" class="bottom-nav hidden">
+      <button type="button" class="nav-item" data-tab="codes">
+        <svg viewBox="0 0 24 24" class="ic nav-icon"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+        <span data-i18n="nav.codes"></span>
+      </button>
+      <button type="button" class="nav-item" data-tab="phones">
+        <svg viewBox="0 0 24 24" class="ic nav-icon"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+        <span data-i18n="nav.phones"></span>
+      </button>
+      <button type="button" class="nav-item" data-tab="account">
+        <svg viewBox="0 0 24 24" class="ic nav-icon"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span data-i18n="nav.account"></span>
+      </button>
+    </nav>
+
+    <div id="add-choose-modal" class="modal-overlay hidden">
+      <div class="modal choose-modal">
+        <h3 class="modal-title-row">
+          <svg viewBox="0 0 24 24" class="ic modal-title-ic"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-i18n="credential.addTitle"></span>
+        </h3>
+        <p class="modal-text" data-i18n="credential.addChooser.desc"></p>
+        <div class="choose-grid">
+          <button type="button" class="choose-card" id="choose-scan">
+            <span class="choose-ic">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <svg viewBox="0 0 24 24" class="ic"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 7h3v3H7z"/><path d="M14 7h3v3h-3z"/><path d="M7 12h3"/></svg>
+            </span>
+            <span class="choose-text">
+              <span class="choose-title">
+                <span data-i18n="credential.addChooser.scan"></span>
+                <span class="choose-badge" data-i18n="credential.addChooser.recommended"></span>
+              </span>
+              <span class="choose-desc" data-i18n="credential.addChooser.scanDesc"></span>
+            </span>
+          </button>
+          <button type="button" class="choose-card" id="choose-upload">
+            <span class="choose-ic">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+            </span>
+            <span class="choose-text">
+              <span class="choose-title"><span data-i18n="credential.addChooser.upload"></span></span>
+              <span class="choose-desc" data-i18n="credential.addChooser.uploadDesc"></span>
+            </span>
+          </button>
+          <button type="button" class="choose-card" id="choose-paste">
+            <span class="choose-ic">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <svg viewBox="0 0 24 24" class="ic"><path d="M9 3h6a1 1 0 0 1 1 1v1H8V4a1 1 0 0 1 1-1Z"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>
+            </span>
+            <span class="choose-text">
+              <span class="choose-title"><span data-i18n="credential.addChooser.paste"></span></span>
+              <span class="choose-desc" data-i18n="credential.addChooser.pasteDesc"></span>
+            </span>
+          </button>
+          <button type="button" class="choose-card" id="choose-manual">
+            <span class="choose-ic">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <svg viewBox="0 0 24 24" class="ic"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </span>
+            <span class="choose-text">
+              <span class="choose-title"><span data-i18n="credential.addChooser.manual"></span></span>
+              <span class="choose-desc" data-i18n="credential.addChooser.manualDesc"></span>
+            </span>
+          </button>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="choose-cancel" data-i18n="common.cancel"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="folders-modal" class="modal-overlay hidden">
+      <div class="modal folders-modal">
+        <h3 class="modal-title-row">
+          <svg viewBox="0 0 24 24" class="ic modal-title-ic"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><path d="M18.4 12.6a1.9 1.9 0 0 1 2.7 2.7L16.5 20l-3 .8.8-3Z"/></svg>
+          <span data-i18n="folders.title"></span>
+        </h3>
+        <p class="modal-text" data-i18n="folders.manageDesc"></p>
+        <form id="folder-add-form" class="folder-add-row" autocomplete="off">
+          <div class="input-group">
+            <input type="text" id="folder-name" data-i18n-placeholder="folders.addPlaceholder" />
+          </div>
+          <button type="submit" class="btn-primary folder-add-btn" data-i18n="folders.add"></button>
+        </form>
+        <div class="folders-manage-list" id="folders-manage-list"></div>
+        <div class="folders-empty hidden" id="folders-empty" data-i18n="folders.empty"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="folders-close" data-i18n="common.close"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="phone-reveal-modal" class="modal-overlay hidden">
+      <div class="modal">
+        <h3 data-i18n="phones.revealTitle"></h3>
+        <div class="error-msg hidden" id="phone-reveal-error"></div>
+        <div class="reveal-result hidden" id="phone-reveal-result">
+          <div class="field-label" data-i18n="phones.revealPinLabel"></div>
+          <div class="reveal-secret" id="phone-reveal-pin"></div>
+          <div class="pin-countdown" id="phone-reveal-countdown"></div>
+        </div>
+        <div id="phone-reveal-form">
+          <p class="modal-text" data-i18n="phones.revealPassword"></p>
+          <div class="input-group">
+            <input type="password" id="phone-reveal-pw" />
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-ghost" id="phone-reveal-cancel" data-i18n="common.close"></button>
+          <button class="btn-primary" id="phone-reveal-submit" data-i18n="phones.revealShow"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="phone-pin-modal" class="modal-overlay hidden">
+      <div class="modal">
+        <h3 data-i18n="phones.setPinTitle"></h3>
+        <div class="error-msg hidden" id="phone-pin-error"></div>
+        <label class="field-label" data-i18n="phones.newPinLabel"></label>
+        <div class="input-group">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" id="phone-pin-new" class="pin-input" spellcheck="false" />
+        </div>
+        <label class="field-label" data-i18n="phones.pinPassword"></label>
+        <div class="input-group">
+          <input type="password" id="phone-pin-pw" />
+        </div>
+        <div class="modal-actions">
+          <button class="btn-ghost" id="phone-pin-cancel" data-i18n="common.cancel"></button>
+          <button class="btn-primary" id="phone-pin-submit" data-i18n="common.save"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="reveal-modal" class="modal-overlay hidden">
+      <div class="modal">
+        <h3 data-i18n="credential.revealTitle"></h3>
+        <p class="modal-text" data-i18n="credential.revealPassword"></p>
+        <div class="input-group">
+          <input type="password" id="reveal-pw" />
+        </div>
+        <div class="error-msg hidden" id="reveal-error"></div>
+        <div class="reveal-result hidden" id="reveal-result">
+          <div class="field-label" data-i18n="credential.secretLabel"></div>
+          <div class="reveal-secret" id="reveal-secret"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-ghost" id="reveal-cancel" data-i18n="common.close"></button>
+          <button class="btn-primary" id="reveal-show" data-i18n="credential.revealShow"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="export-modal" class="modal-overlay hidden">
+      <div class="modal export-modal">
+        <h3 class="modal-title-row">
+          <svg viewBox="0 0 24 24" class="ic modal-title-ic"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          <span data-i18n="exportImport.exportTitle"></span>
+        </h3>
+
+        <div class="export-warn">
+          <div class="export-warn-row">
+            <span class="export-warn-ic">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+            </span>
+            <p id="export-warn-text"></p>
+          </div>
+          <label class="export-ack">
+            <input type="checkbox" id="export-ack" />
+            <span data-i18n="exportImport.exportAck"></span>
+          </label>
+        </div>
+
+        <label class="field-label" data-i18n="exportImport.formatLabel"></label>
+        <div class="fmt-grid" role="radiogroup">
+          <label class="fmt-card fmt-encrypted">
+            <input type="radio" name="export-format" value="aegis-encrypted" checked />
+            <span class="fmt-ic">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1Z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+            <span class="fmt-name" data-i18n="exportImport.formatEncrypted"></span>
+            <span class="fmt-desc" data-i18n="exportImport.formatEncryptedDesc"></span>
+          </label>
+          <label class="fmt-card fmt-json">
+            <input type="radio" name="export-format" value="json" />
+            <span class="fmt-ic">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1"/><path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1"/></svg>
+            </span>
+            <span class="fmt-name" data-i18n="exportImport.formatJson"></span>
+            <span class="fmt-desc" data-i18n="exportImport.formatJsonDesc"></span>
+          </label>
+          <label class="fmt-card fmt-uri">
+            <input type="radio" name="export-format" value="uri" />
+            <span class="fmt-ic">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><path d="M8 12h8"/></svg>
+            </span>
+            <span class="fmt-name" data-i18n="exportImport.formatUri"></span>
+            <span class="fmt-desc" data-i18n="exportImport.formatUriDesc"></span>
+          </label>
+          <label class="fmt-card fmt-csv">
+            <input type="radio" name="export-format" value="csv" />
+            <span class="fmt-ic">
+              <svg viewBox="0 0 24 24" class="ic"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/><path d="M12 13v8"/></svg>
+            </span>
+            <span class="fmt-name" data-i18n="exportImport.formatCsv"></span>
+            <span class="fmt-desc" data-i18n="exportImport.formatCsvDesc"></span>
+          </label>
+        </div>
+        <p class="field-hint" id="export-format-note"></p>
+
+        <div id="export-enc-wrap">
+          <label class="field-label" data-i18n="exportImport.exportEncryptedPasswordLabel"></label>
+          <div class="input-group">
+            <input type="password" id="export-enc-pw" autocomplete="new-password" data-i18n-placeholder="exportImport.exportEncryptedPasswordPlaceholder" />
+            <button type="button" class="reveal-toggle" id="export-enc-pw-toggle" data-i18n-title="common.showPassword" tabindex="-1">
+              <svg viewBox="0 0 24 24" class="ic eye-open"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div class="input-group">
+            <input type="password" id="export-enc-pw2" autocomplete="new-password" data-i18n-placeholder="exportImport.exportEncryptedPasswordConfirmPlaceholder" />
+          </div>
+          <p class="field-hint" id="export-enc-hint"></p>
+        </div>
+
+        <label class="field-label" data-i18n="exportImport.exportPasswordPrompt"></label>
+        <p class="field-hint hidden" id="export-account-pw-note" data-i18n="exportImport.exportAccountPasswordNote"></p>
+        <div class="input-group">
+          <input type="password" id="export-pw" data-i18n-placeholder="unlock.passwordPlaceholder" />
+          <button type="button" class="reveal-toggle" id="export-pw-toggle" data-i18n-title="common.showPassword" tabindex="-1">
+            <svg viewBox="0 0 24 24" class="ic eye-open"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+        <div class="success-msg hidden" id="export-success"></div>
+        <div class="error-msg hidden" id="export-error"></div>
+        <div class="modal-actions">
+          <button class="btn-ghost" id="export-cancel" data-i18n="common.cancel"></button>
+          <button class="btn-primary" id="export-submit" disabled>
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-label" data-i18n="exportImport.exportConfirm"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="import-modal" class="modal-overlay hidden">
+      <div class="modal import-modal">
+        <h3 class="modal-title-row">
+          <svg viewBox="0 0 24 24" class="ic modal-title-ic"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 8l5-5 5 5"/><path d="M12 3v12"/></svg>
+          <span data-i18n="exportImport.importTitle"></span>
+        </h3>
+
+        <div id="import-step-source">
+          <p class="field-label" data-i18n="exportImport.importSourceTitle"></p>
+          <div class="src-grid" id="import-src-grid"></div>
+          <div class="modal-actions">
+            <button class="btn-ghost" id="import-cancel" data-i18n="common.cancel"></button>
+          </div>
+        </div>
+
+        <div id="import-step-input" class="hidden">
+          <button type="button" class="link-back" id="import-back-source">
+            <svg viewBox="0 0 24 24" class="ic back-ic"><path d="m15 18-6-6 6-6"/></svg>
+            <span data-i18n="exportImport.importSourceBack"></span>
+          </button>
+
+          <div class="src-banner">
+            <span class="src-banner-logo">
+              <img id="import-src-logo" alt="" />
+              <svg viewBox="0 0 24 24" class="ic hidden" id="import-src-logo-fallback"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+            </span>
+            <span class="src-banner-name" id="import-src-name"></span>
+          </div>
+
+          <div class="info-card">
+            <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <div>
+              <span class="info-card-title" data-i18n="exportImport.importInstructionsTitle"></span>
+              <span class="info-card-text" id="import-src-desc"></span>
+            </div>
+          </div>
+
+          <div id="import-qr-wrap" class="hidden">
+            <div class="seg-tabs">
+              <button type="button" class="seg-tab active" id="import-tab-file">
+                <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 20h1"/><path d="M14 20h3"/><path d="M20 14v3"/></svg>
+                <span data-i18n="exportImport.importTabFile"></span>
+              </button>
+              <button type="button" class="seg-tab" id="import-tab-screen">
+                <svg viewBox="0 0 24 24" class="ic"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+                <span data-i18n="exportImport.importTabScreen"></span>
+              </button>
+            </div>
+
+            <div class="dropzone" id="import-pane-file" tabindex="0">
+              <span class="dropzone-ic">
+                <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h7v7h-7z"/></svg>
+              </span>
+              <span class="dropzone-title" data-i18n="exportImport.importDropTitle"></span>
+              <span class="dropzone-desc" data-i18n="exportImport.importDropDesc"></span>
+              <span class="dropzone-hint" data-i18n="exportImport.importDropPasteHint"></span>
+              <span class="dropzone-link" id="import-pick-file" data-i18n="exportImport.importSelectFile"></span>
+            </div>
+
+            <div class="dropzone hidden" id="import-pane-screen">
+              <span class="dropzone-ic">
+                <svg viewBox="0 0 24 24" class="ic"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+              </span>
+              <span class="dropzone-title" data-i18n="exportImport.importScreenTitle"></span>
+              <span class="dropzone-desc" data-i18n="exportImport.importScreenDesc"></span>
+              <span class="dropzone-link" id="import-scan-screens" data-i18n="exportImport.importScreenBtn"></span>
+            </div>
+          </div>
+
+          <div id="import-file-wrap" class="hidden">
+            <div class="dropzone" id="import-pane-doc" tabindex="0">
+              <span class="dropzone-ic">
+                <svg viewBox="0 0 24 24" class="ic"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 9l5-5 5 5"/><path d="M12 4v12"/></svg>
+              </span>
+              <span class="dropzone-title" data-i18n="exportImport.importDropzone"></span>
+              <span class="dropzone-desc" id="import-doc-desc"></span>
+              <span class="dropzone-link" id="import-pick-doc" data-i18n="exportImport.importSelectFile"></span>
+            </div>
+          </div>
+
+          <div id="import-enc-wrap" class="hidden">
+            <div class="info-card">
+              <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <div>
+                <span class="info-card-title" data-i18n="exportImport.importEncryptedTitle"></span>
+                <span class="info-card-text" data-i18n="exportImport.importEncryptedDesc"></span>
+              </div>
+            </div>
+            <div class="input-group">
+              <input type="password" id="import-enc-pw" autocomplete="off" data-i18n-placeholder="exportImport.importEncryptedPasswordPlaceholder" />
+              <button type="button" class="reveal-toggle" id="import-enc-pw-toggle" data-i18n-title="common.showPassword" tabindex="-1">
+                <svg viewBox="0 0 24 24" class="ic eye-open"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+            <div class="modal-actions">
+              <button class="btn-ghost" id="import-enc-cancel" data-i18n="exportImport.importEncryptedPickAnother"></button>
+              <button class="btn-primary" id="import-enc-submit">
+                <span class="btn-spinner" aria-hidden="true"></span>
+                <span class="btn-label" data-i18n="exportImport.importEncryptedSubmit"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="scan-busy hidden" id="import-scanning">
+            <span class="scan-busy-spinner" aria-hidden="true"></span>
+            <span data-i18n="exportImport.importScanning"></span>
+          </div>
+
+          <div class="error-msg hidden" id="import-error"></div>
+          <div class="modal-actions">
+            <button class="btn-ghost" id="import-cancel2" data-i18n="common.cancel"></button>
+          </div>
+        </div>
+
+        <div id="import-step-preview" class="hidden">
+          <div class="import-preview-head">
+            <span class="import-preview-count" id="import-preview-count"></span>
+            <button type="button" class="link-back" id="import-back-input">
+              <svg viewBox="0 0 24 24" class="ic back-ic"><path d="m15 18-6-6 6-6"/></svg>
+              <span data-i18n="exportImport.importSourceBack"></span>
+            </button>
+          </div>
+
+          <div class="import-quota-note hidden" id="import-quota-note"></div>
+
+          <div class="import-table-wrap">
+            <table class="import-table">
+              <thead>
+                <tr>
+                  <th class="col-check">
+                    <input type="checkbox" id="import-selectall" checked data-i18n-aria-label="exportImport.selectAll" />
+                  </th>
+                  <th data-i18n="exportImport.importPreviewLabel"></th>
+                  <th data-i18n="exportImport.importPreviewAccount"></th>
+                  <th data-i18n="exportImport.importPreviewSecret"></th>
+                  <th class="col-tags hidden" data-i18n="exportImport.importPreviewTags"></th>
+                </tr>
+              </thead>
+              <tbody id="import-preview-list"></tbody>
+            </table>
+          </div>
+
+          <label class="import-skipdup">
+            <input type="checkbox" id="import-skipdup" checked />
+            <span class="import-skipdup-text">
+              <span class="import-skipdup-title" data-i18n="exportImport.skipDuplicates"></span>
+              <span class="import-skipdup-desc" data-i18n="exportImport.skipDuplicatesDesc"></span>
+            </span>
+          </label>
+
+          <div class="error-msg hidden" id="import-error2"></div>
+          <div class="modal-actions">
+            <button class="btn-ghost" id="import-cancel3" data-i18n="common.cancel"></button>
+            <button class="btn-primary" id="import-confirm">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span class="btn-label" id="import-confirm-label"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="forced-modal" class="modal-overlay forced-overlay hidden">
+      <div class="modal">
+        <div class="forced-icon">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
+        </div>
+        <h3 data-i18n="updates.forcedTitle"></h3>
+        <p class="modal-text" id="forced-text" data-i18n="updates.forcedText"></p>
+        <div class="forced-version" id="forced-version"></div>
+        <div class="forced-skips-left" id="forced-skips-left"></div>
+        <div class="forced-notes-title hidden" id="forced-notes-title" data-i18n="updates.whatsNew"></div>
+        <div class="forced-notes" id="forced-notes"></div>
+        <div class="update-progress hidden" id="forced-progress">
+          <div class="update-progress-text" id="forced-progress-text"></div>
+          <div class="update-progress-track"><div class="update-progress-bar" id="forced-progress-bar"></div></div>
+        </div>
+        <div class="error-msg hidden" id="forced-error"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="forced-quit" data-i18n="updates.quit"></button>
+          <button type="button" class="btn-ghost hidden" id="forced-skip"></button>
+          <button type="button" class="btn-primary" id="forced-now" data-i18n="updates.updateNow"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="confirm-modal" class="modal-overlay hidden">
+      <div class="modal">
+        <p class="modal-text" id="confirm-text"></p>
+        <div class="modal-actions">
+          <button class="btn-ghost" id="confirm-no" data-i18n="common.cancel"></button>
+          <button class="btn-danger" id="confirm-yes"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="policy-update-modal" class="modal-overlay forced-overlay hidden">
+      <div class="modal">
+        <div class="forced-icon">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-7.7-4.4"/><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 7.7 4.4"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/></svg>
+        </div>
+        <h3 data-i18n="policy.updateTitle"></h3>
+        <p class="modal-text" data-i18n="policy.updateText"></p>
+        <div class="forced-version" id="policy-update-versions"></div>
+        <div class="forced-skips-left hidden" id="policy-update-org"></div>
+        <div class="update-progress hidden" id="policy-update-progress">
+          <div class="update-progress-text" id="policy-update-progress-text"></div>
+          <div class="update-progress-track"><div class="update-progress-bar" id="policy-update-progress-bar"></div></div>
+        </div>
+        <div class="error-msg hidden" id="policy-update-error"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="policy-update-quit" data-i18n="updates.quit"></button>
+          <button type="button" class="btn-primary" id="policy-update-now" data-i18n="updates.updateNow"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="unlinked-modal" class="modal-overlay hidden">
+      <div class="modal">
+        <div class="forced-icon">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><path d="M12 2v10"/></svg>
+        </div>
+        <h3 data-i18n="unlinked.title"></h3>
+        <p class="modal-text" data-i18n="unlinked.text"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-primary" id="unlinked-ok" data-i18n="common.ok"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
+
+    <script src="password-strength.js"></script>
+    <script src="analytics.js"></script>
+    <script src="crash.js"></script>
+    <script src="brands.js"></script>
+    <script src="common.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

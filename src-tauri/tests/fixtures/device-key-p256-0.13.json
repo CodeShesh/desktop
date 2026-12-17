@@ -1,0 +1,7 @@
+{
+  "_note": "Test-only keys captured from the p256 0.13 build (issue #566). No real install holds them.",
+  "generated_private_key": "Uv1dBVKCsYxMMCoesRn1XQDl2y9xPr69vBm-M_9R760",
+  "generated_public_key": "BJNvPlJEL3mGw8ok7LzN6LOu-k6BE6OXFxrJrB5aIMvP4OVKI0l3Q4S1e7MQg4TF0Ow9nigGlRwedq0vrk4l_Xo",
+  "vector_private_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+  "vector_public_key": "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q"
+}

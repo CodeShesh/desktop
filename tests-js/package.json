@@ -1,0 +1,8 @@
+{
+  "name": "code-shesh-desktop-ui-tests",
+  "private": true,
+  "description": "Browser harness for the desktop UI tests in tests-js.",
+  "devDependencies": {
+    "puppeteer-core": "^25.16.0"
+  }
+}

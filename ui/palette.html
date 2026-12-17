@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Code Shesh</title>
+    <script src="theme-boot.js"></script>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="palette-body">
+    <div class="palette">
+      <div id="pal-locked" class="pal-locked hidden">
+        <div class="pal-locked-head">
+          <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span id="pal-locked-title"></span>
+        </div>
+        <form id="pal-unlock-form" autocomplete="off">
+          <input type="password" id="pal-unlock-pw" class="pal-input" />
+          <button type="submit" class="btn-primary pal-unlock-btn" id="pal-unlock-btn"></button>
+        </form>
+        <div class="pal-error hidden" id="pal-unlock-error"></div>
+      </div>
+
+      <div id="pal-search-wrap">
+        <div class="pal-search-row">
+          <svg viewBox="0 0 24 24" class="ic pal-search-ic"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="text" id="pal-search" class="pal-search" spellcheck="false" />
+          <button type="button" class="input-clear pal-clear hidden" id="pal-search-clear" tabindex="-1">
+            <svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div id="pal-results" class="pal-results"></div>
+        <div id="pal-empty" class="pal-empty hidden"></div>
+        <div class="pal-footer">
+          <div class="pal-target hidden" id="pal-target"></div>
+          <div class="pal-hint" id="pal-hint"></div>
+          <div class="pal-toast hidden" id="pal-toast"></div>
+        </div>
+      </div>
+    </div>
+
+    <script src="analytics.js"></script>
+    <script src="brands.js"></script>
+    <script src="common.js"></script>
+    <script src="palette.js"></script>
+  </body>
+</html>

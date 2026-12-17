@@ -1,0 +1,88 @@
+# App-command permissions for the MAIN window (index.html).
+#
+# Listing app commands in a permission file switches Tauri's ACL on for the
+# whole app: from here on every `#[tauri::command]` is denied unless a
+# capability grants it to the window that invoked it. Keep this list in step
+# with the `invoke("...")` calls in ui/app.js, ui/crash.js and ui/analytics.js:
+# a command that is registered in lib.rs but missing here is rejected at runtime.
+#
+# Deliberately NOT granted to this window: auto_type, autotype_target and
+# palette_hide (quick-palette only, see palette-window.toml).
+
+[[permission]]
+identifier = "main-window-commands"
+description = "Commands the main window invokes: vault, credentials, folders, import/export, clipboard, QR, account link/sync, tray, updates and app info."
+commands.allow = [
+  # Vault lifecycle
+  "vault_status",
+  "vault_create",
+  "vault_unlock",
+  "vault_lock",
+  "change_master_password",
+  "policy_status",
+  "autolock_get",
+  "autolock_set",
+  "activity_ping",
+  # Codes, credentials and folders
+  "list_data",
+  "codes_now",
+  "credential_add",
+  "credential_update",
+  "credential_delete",
+  "credential_reveal",
+  "credentials_bulk_folder",
+  "credentials_bulk_delete",
+  "folder_add",
+  "folder_rename",
+  "folder_delete",
+  # Portable export / import
+  "vault_export",
+  "vault_import",
+  "import_parse_text",
+  "otpauth_link_fields",
+  "import_parse_file",
+  # Clipboard (native, never navigator.clipboard)
+  "clipboard_read_text",
+  "clipboard_write_text",
+  "clipboard_clear_if_matches",
+  # QR capture
+  "qr_from_image_path",
+  "qr_from_clipboard_image",
+  "qr_scan_screens",
+  # Account link + sync
+  "link_start",
+  "link_poll",
+  "link_status",
+  "link_finalize",
+  "link_disconnect",
+  "sync_now",
+  # Account tab (phones + profile)
+  "phones_list",
+  "account_info",
+  "phone_update_pin",
+  "phone_reveal_pin",
+  "phone_set_credentials",
+  # Crash reporting, analytics + app info
+  "pending_crash_reports",
+  "submit_crash_report",
+  "discard_crash_report",
+  "submit_analytics_event",
+  "app_runtime_info",
+  "os_locale",
+  "install_id",
+  "fetch_desktop_config",
+  # Updates
+  "check_for_update",
+  "install_update",
+  "forced_update_skips",
+  "forced_update_skip",
+  # Tray, window chrome, hotkey, autostart
+  "tray_update",
+  "set_titlebar_rtl",
+  "set_hotkey",
+  "set_close_to_tray",
+  "autostart_status",
+  "autostart_set",
+  "hide_to_tray",
+  "quit_app",
+]

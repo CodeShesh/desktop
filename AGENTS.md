@@ -1,0 +1,59 @@
+# AGENTS.md
+
+Orientation for an AI agent working in this repository. Read it before your first edit.
+
+## What this is
+
+The Code Shesh desktop app for Windows: Tauri 2, a Rust core in `src-tauri/`, and a plain HTML, CSS and JavaScript interface in `ui/`. Real users install it and it checks for updates on its own, so assume every change reaches somebody.
+
+The server, the website and the browser extension live in other repositories. This repository is public. Its source is readable by anyone, but it is not open source: see `LICENSE`.
+
+Product boundary: Code Shesh is a two-factor authentication hub. It is not a password manager and does not become one.
+
+## Running things
+
+Run every `cargo` command from PowerShell, never from Git Bash: Git Bash puts its own `link.exe` ahead of the MSVC linker and every Rust binary fails to link.
+
+```powershell
+cd src-tauri
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+
+cd ..
+node tests-js/run.js
+node tests-js/password-strength.test.js
+pwsh -File scripts/tests/changelog-parse.tests.ps1
+pwsh -File scripts/tests/release-config.tests.ps1
+pwsh -File scripts/tests/updater-signature.tests.ps1
+```
+
+[docs/development.md](docs/development.md) has the full setup, including the browser tests in `tests-js/`.
+
+## Hard rules
+
+Breaking one is a defect.
+
+1. **No em dash or other dash-like Unicode character in text a user can see.** Rephrase, or use a plain hyphen. `src-tauri/tests/ui_catalogs.rs` enforces it for the catalogs, the installer text and the portable readme.
+2. **No AI attribution anywhere**: not in commit messages, pull request text, code comments or issue comments.
+3. **No hardcoded user-facing text.** Every string lives in `ui/i18n/he.json` and `ui/i18n/en.json`, with the same keys and the same placeholders in both. Errors that come from Rust are `snake_case` codes, never sentences, and the interface translates them.
+4. **Every change adds its changelog lines.** One short line in Hebrew under `### he` and one in English under `### en`, in the `## [Unreleased]` section of `CHANGELOG.md`, in the same pull request. The release turns that section into the update notes users read.
+5. **Test data uses fake domains only**: `example.com`, `.test`, `.invalid`. Never a real person's name, email address, user name, home folder or network address.
+6. **No working secret in a tracked file.** A password, PIN or key that a test creates for itself is random for each run (see the `Uuid::new_v4()` passwords in the vault tests and `New-TestPublishKey` in `scripts/tests/release-config.tests.ps1`). The only fixed secret-shaped values are the compatibility vectors in `src-tauri/tests/fixtures/`, `tests-js/fixtures/` and `tests-js/expected-site.json`, which prove that files written by other programs and older builds still load. Each one that gitleaks flags is allowlisted in `.gitleaks.toml` by exact file, never by folder.
+7. **No comments in code.** Make the code explain itself through names, structure and types. Configuration files may explain a setting.
+
+## Public repository rules
+
+- Pull request text, commit messages and issues never describe a vulnerability that is not fixed and released. A security fix goes through a private GitHub security advisory and is disclosed after the release.
+- Never name internal hosts, private servers or customers. A server address in a test, an example or a document is `https://shesh.net` or an `example.test` name.
+- A dependency, a GitHub Action or a toolchain version is adopted only after it has been public for at least seven days. Dependabot's `cooldown` enforces this for version updates, but not for security updates, so a security-update pull request merges only when the new version has been public for seven days.
+- Every action in a workflow is pinned to a full commit SHA. A downloaded tool is pinned to a version and checked against its SHA-256.
+- Workflows get `permissions: contents: read` and no secrets, unless the owner decides otherwise for a specific workflow.
+- Adding a collaborator to this repository is a security decision for the owner.
+- The owner merges.
+
+## Things that pair with each other
+
+- `tests-js/site-parsers.js` mirrors the website's import parsers, and `tests-js/run.js` runs them over `tests-js/fixtures/` against `tests-js/expected-site.json`. `src-tauri/src/portable.rs` checks the Rust parsers against the same snapshot. Change both sides together.
+- The updater public key is embedded twice, in `src-tauri/tauri.conf.json` and in `src-tauri/src/selfupdate.rs`. A test fails if they differ. The rotation takes two releases: [docs/signing-key.md](docs/signing-key.md).
+- The brand icons in `ui/assets/brands/` and the list in `ui/brands.js` must match one for one. Every icon is the icon of the same name in the Simple Icons release named in `THIRD_PARTY_NOTICES.md`, with only the theme `<style>` added, and has no explicit `license` in that release's data.

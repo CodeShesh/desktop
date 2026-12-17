@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "palette-window",
+  "description": "The quick palette (palette.html): unlock, search, copy or auto-type a code, hide. No vault administration, no account link/sync, no updater, no native file dialogs.",
+  "local": true,
+  "windows": ["palette"],
+  "permissions": ["core:default", "palette-window-commands"]
+}

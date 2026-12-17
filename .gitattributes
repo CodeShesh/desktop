@@ -1,0 +1,6 @@
+* text=auto
+*.sh text eol=lf
+
+# Test fixtures are compared byte for byte: never touch their line endings.
+src-tauri/tests/fixtures/*.bin binary
+src-tauri/tests/fixtures/*.zip binary

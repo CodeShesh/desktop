@@ -1,0 +1,193 @@
+[package]
+name = "shesh_desktop"
+version = "0.1.32"
+description = "Code Shesh desktop — offline-first TOTP authenticator with an encrypted local vault"
+authors = ["Shesh"]
+edition = "2021"
+# Raised from 1.77 by aes-gcm 0.11 (and its aead/crypto-common 0.2 stack), then
+# from 1.85 by zip 9 (issue #566).
+rust-version = "1.88"
+
+[lib]
+name = "shesh_desktop"
+crate-type = ["lib"]
+
+[[bin]]
+name = "shesh_desktop"
+path = "src/main.rs"
+
+[features]
+# The GUI (Tauri) is enabled by default. Core-only builds/tests use
+# `--no-default-features`, which compiles just the pure vault/totp/paths code
+# with no webview toolchain required.
+default = ["tauri-app"]
+tauri-app = [
+    "dep:tauri",
+    "dep:tauri-build",
+    "dep:tauri-plugin-single-instance",
+    "dep:tauri-plugin-window-state",
+    "dep:tauri-plugin-dialog",
+    "dep:tauri-plugin-opener",
+    "dep:tauri-plugin-global-shortcut",
+    "dep:arboard",
+    "dep:xcap",
+    "dep:reqwest",
+    "dep:sys-locale",
+    "dep:enigo",
+    "dep:tauri-plugin-updater",
+    "dep:os_info",
+    "dep:windows-sys",
+]
+
+[dependencies]
+# --- crypto / vault ---
+argon2 = "0.6"
+aes-gcm = "0.11"
+# scrypt is the KDF the Aegis Authenticator encrypted vault format specifies for
+# a password slot (N=32768, r=8, p=1), and nothing already in the tree computes
+# it: Argon2id is the vault's own KDF and is not interchangeable here, because
+# the file has to be readable by Aegis, 2FAS and Ente. `default-features = false`
+# drops the PHC-string helpers; only the raw `scrypt::scrypt` function is used.
+scrypt = { version = "0.12", default-features = false }
+zeroize = "1"
+rand = "0.8"
+# --- encrypted sync transport (see src/transport.rs) ---
+# P-256 ECDH + HKDF-SHA256, matching the server's `p256-hkdf-sha256-aes256gcm`
+# envelope (the same suite the browser extension speaks through WebCrypto).
+# Always compiled so the whole seal/open path is unit-tested headless.
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "std"] }
+hkdf = "0.13"
+# --- encoding / serialization ---
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+data-encoding = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+# --- TOTP ---
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
+# --- errors / paths ---
+thiserror = "2"
+dirs = "7"
+# --- self-update (portable mode) ---
+# Minisign verification of the downloaded artifact against the embedded pubkey,
+# done by US before the exe swap (the updater plugin's own check is the first
+# line of defense; see selfupdate.rs). Always compiled so it is unit-tested
+# headless. `zip` unpacks the portable ZIP artifact; deflate is all Compress-
+# Archive / the packaging script produce.
+minisign-verify = "0.3"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+# --- signed organization policy (see src/policy.rs) ---
+# Raw Ed25519, NOT minisign: the same signed blob must also be verified by the
+# browser extension in plain JavaScript, where minisign's envelope and BLAKE2b
+# prehash are unavailable. One blob format for both clients beats two. Always
+# compiled (never optional) so the whole verification path is unit tested
+# headless under `--no-default-features`.
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+# --- GUI (optional; enabled by the `tauri-app` feature) ---
+# `tray-icon` powers the system-tray menu (Wave F); `image-png` lets Tauri load
+# the bundled PNG app icon for the tray at runtime.
+tauri = { version = "2", features = ["tray-icon", "image-png"], optional = true }
+# Single-instance guard: a second launch focuses the running window instead of
+# opening a second process on the same vault file.
+tauri-plugin-single-instance = { version = "2", optional = true }
+# Remember window size/position between launches.
+tauri-plugin-window-state = { version = "2", optional = true }
+# Native clipboard access for the 30s auto-clear command (and clipboard QR image).
+arboard = { version = "3", features = ["image-data"], optional = true }
+# --- QR decode (pure, always compiled so the roundtrip test runs headless) ---
+# Trim `image` to the raster formats a user might feed as a QR screenshot/photo;
+# the heavy AVIF/HDR codecs are not needed and bloat the build.
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+    "bmp",
+    "gif",
+] }
+rqrr = "0.11"
+# --- screen capture for "scan QR from screen" (GUI only) ---
+xcap = { version = "0.9", optional = true }
+# Native file-open dialog for "pick an image" (GUI only).
+tauri-plugin-dialog = { version = "2", optional = true }
+# Open the account-link approval page in the user's default browser (GUI only).
+tauri-plugin-opener = { version = "2", optional = true }
+# Global hotkey → toggle the quick palette window (Wave F; GUI only).
+tauri-plugin-global-shortcut = { version = "2", optional = true }
+# Auto-update: signature-verified download + install of new releases. The check
+# endpoint is set at runtime (linked server, else main domain); GUI only.
+#
+# Default features minus `zip` (issue #566). That feature makes the plugin
+# unpack a ZIP artifact with zip 4 (and pulls tar + flate2 for Linux
+# AppImages), and the only ZIP this app ever downloads is the portable one,
+# which never reaches the plugin: commands.rs routes it to our own
+# selfupdate::portable_install. An installed copy is served the NSIS setup
+# .exe (bundle target "nsis", createUpdaterArtifacts), which the plugin
+# installs without any archive code. Without the feature, a ZIP handed to an
+# installed copy is refused as an invalid updater format instead of being
+# unpacked and whatever .exe it holds run.
+tauri-plugin-updater = { version = "2", optional = true, default-features = false, features = [
+    "rustls-tls",
+    "system-proxy",
+] }
+# Auto-type the current code into the previously-focused app via Windows
+# SendInput (Wave F; GUI only). Pinned: the 0.6 API (Settings/Direction/Keyboard).
+enigo = { version = "=0.6.1", optional = true }
+# Detect the OS UI language to pick the first-run default language (GUI only).
+sys-locale = { version = "0.3", optional = true }
+# Human-readable OS version ("Windows 11 (build 26100)") for the device info sent
+# with an account link and for crash reports (GUI only).
+os_info = { version = "3", default-features = false, optional = true }
+# HTTP client for account sync + link flow (GUI only). Blocking is fine because
+# the desktop commands are synchronous `fn`s that Tauri runs off the async runtime.
+reqwest = { version = "0.12", default-features = false, features = [
+    "blocking",
+    "json",
+    "rustls-tls",
+], optional = true }
+
+# Win32 bits auto-type needs: remember the window that was in the foreground
+# when the palette opened and give it the focus back before synthesizing keys,
+# so a code is never typed into Code Shesh's own windows (GUI only).
+# `Win32_System_Registry` additionally carries the "start with Windows" HKCU Run
+# entry (see src/autostart.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    # `Win32_Security` only carries SECURITY_ATTRIBUTES, which RegCreateKeyExW
+    # takes (as a null pointer here — the key inherits the user's own ACL).
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+], optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true , features = [] }
+
+[dev-dependencies]
+qrcode = "0.15.0"
+tempfile = "3"
+
+# scrypt is meant to be expensive, and an UNOPTIMIZED scrypt is expensive enough
+# to be felt: one derivation at the Aegis parameters takes about three seconds in
+# a debug build against a fraction of that optimized, and `cargo test` derives a
+# key several times. Only the KDF's own crates are raised, so the crate under
+# test is still built (and debuggable) at the usual dev settings.
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
+# Optimize the shipped binary: smaller size, single codegen unit, no unwind.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

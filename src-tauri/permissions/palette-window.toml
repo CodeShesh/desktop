@@ -1,0 +1,29 @@
+# App-command permissions for the QUICK PALETTE window (palette.html).
+#
+# The palette is an always-on-top, borderless window whose whole job is: unlock,
+# search, copy or auto-type a code, hide. It therefore gets a tenth of the
+# command surface the main window has: no vault administration (create,
+# export/import, master-password change), no account link/sync, no phone PIN
+# reveal, no updater, no tray/autostart/hotkey configuration.
+#
+# Keep this list in step with the `invoke("...")` calls in ui/palette.js, plus
+# ui/analytics.js, which the palette loads and which tracks two events of its
+# own (auto-type used, hotkey used). Sending those used to be a `fetch` from the
+# webview and is a command now, so it belongs on this list too.
+
+[[permission]]
+identifier = "palette-window-commands"
+description = "Commands the quick palette invokes: unlock, read codes, copy to clipboard, auto-type and hide itself."
+commands.allow = [
+  "vault_status",
+  "vault_unlock",
+  "list_data",
+  "codes_now",
+  "clipboard_write_text",
+  "clipboard_clear_if_matches",
+  "auto_type",
+  "autotype_target",
+  "palette_hide",
+  "install_id",
+  "submit_analytics_event",
+]

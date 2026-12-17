@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # Nightly, for the advisory audit only: an advisory published today is about
+  # a lockfile nobody touched.
+  schedule:
+    - cron: '30 1 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  desktop:
+    if: github.event_name != 'schedule'
+    # Windows, because the app ships for Windows only and its #[cfg(windows)]
+    # code is linted and tested only on a Windows runner.
+    runs-on: windows-latest
+    defaults:
+      run:
+        # pwsh, never Git Bash: Git Bash puts its own link.exe ahead of the
+        # MSVC linker and every Rust binary fails to link.
+        shell: pwsh
+        working-directory: src-tauri
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the Rust toolchain
+        run: >
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy &&
+          rustup default stable &&
+          rustc --version && cargo fmt --version && cargo clippy --version
+
+      - name: Cache the cargo registry and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Check the Rust formatting
+        run: cargo fmt --check
+
+      - name: Lint the Rust crate
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run the Rust tests
+        run: cargo test --locked
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Run the import-compatibility fixtures
+        working-directory: .
+        run: node tests-js/run.js
+
+      - name: Run the password-strength tests
+        working-directory: .
+        run: node tests-js/password-strength.test.js
+
+      - name: Run the release script tests
+        working-directory: .
+        run: |
+          pwsh -NoProfile -File scripts/tests/changelog-parse.tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File scripts/tests/release-config.tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File scripts/tests/updater-signature.tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cargo-audit
+        env:
+          CARGO_AUDIT_VERSION: '0.22.2'
+          CARGO_AUDIT_SHA256: 'ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39'
+        run: |
+          set -euo pipefail
+          file="cargo-audit-x86_64-unknown-linux-gnu-v${CARGO_AUDIT_VERSION}.tgz"
+          url="https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/${file}"
+          curl -fsSL --retry 3 -o "$file" "$url"
+          echo "${CARGO_AUDIT_SHA256}  ${file}" | sha256sum --check --strict
+          tar -xzf "$file" --strip-components 1 -C /usr/local/bin \
+            "cargo-audit-x86_64-unknown-linux-gnu-v${CARGO_AUDIT_VERSION}/cargo-audit"
+          cargo-audit audit --version
+
+      # The two ignored advisories are against quick-xml 0.30.0, a build
+      # dependency of xcb, which xcap pulls in on X11 only. On the
+      # x86_64-pc-windows-msvc target the crate is not in the graph, so nothing
+      # a user installs contains it. Remove the ignores when xcb moves past
+      # quick-xml 0.30.
+      - name: Audit the lockfile
+        run: |
+          cargo-audit audit \
+            --file src-tauri/Cargo.lock \
+            --ignore RUSTSEC-2026-0194 \
+            --ignore RUSTSEC-2026-0195
