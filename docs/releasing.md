@@ -27,8 +27,11 @@ Each target is a GitHub environment that holds that target's secrets.
 | --- | --- | --- |
 | `desktop-release-dev` | `ShlomiPorush` | `main` only |
 | `desktop-release-prod` | `ShlomiPorush` | `main` only |
+| `desktop-record` | none | `main` only |
 
 Administrators cannot bypass the review. A run from any other branch builds nothing and never reaches the environment.
+
+The jobs use these environments with `deployment: false`, so this public repository keeps no deployment history. GitHub still asks for the review and still gives the secrets.
 
 | Secret | Holds | Comes from |
 | --- | --- | --- |
@@ -40,6 +43,28 @@ Administrators cannot bypass the review. A run from any other branch builds noth
 The owner enters secrets in the repository settings, Environments, or with `gh secret set <name> --env <environment>`, which reads the value from a hidden prompt. A secret never passes through a file, a chat or an agent. Each secret reaches only the step that uses it: the signing step gets the key and its passphrase, the publish step gets the publish key and the address.
 
 The publish step refuses an address that is not `https`, that carries a path, a query or a user name, or that is a placeholder or local name, and a publish key that is not in the server's format.
+
+## Where the outcome is recorded
+
+At the end of an attempt, the `record` job adds a deployment to the private repository GlikMedia/Shesh, in the environment `desktop-dev` or `desktop-prod`.
+- The record carries the version, this repository's commit and the attempt.
+- Its status is `success` when the release was published, and `failure` when the build or the release job failed. A rejected review also counts as a failed release job. The status is `error` when a job was cancelled or skipped. A cancelled publish may still have reached the server, so check `/admin/desktop`.
+- Its log link opens that attempt of the run.
+
+Each attempt gets its own record, so a re-run of failed jobs adds a second record next to the first. A run that is cancelled while it waits in the queue never reaches the `record` job, so it leaves no record.
+
+Never re-run the `record` job on its own: it would record the earlier jobs' result again under a new attempt number, with a log link to an attempt that only recorded.
+
+`SHESH_DEPLOYMENTS_TOKEN`, in the `desktop-record` environment, is a fine-grained personal access token:
+- resource owner GlikMedia;
+- the repository Shesh only;
+- the permission Deployments, read and write, and nothing else.
+
+When it expires, the record job shows a warning and the release is not affected. Create a new token and replace the secret with `gh secret set SHESH_DEPLOYMENTS_TOKEN --env desktop-record --repo CodeShesh/desktop`.
+
+A warning that a deployment "has no final status" names its id. To add the status by hand, run `gh api repos/GlikMedia/Shesh/deployments/<id>/statuses -f state=<state> -f log_url=<run attempt URL>`.
+
+Never re-run a run of the Release workflow from before `deployment: false`. It would use its own old workflow file and add a deployment to this public repository again.
 
 ## When something fails
 
