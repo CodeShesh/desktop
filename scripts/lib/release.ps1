@@ -80,7 +80,8 @@ function Invoke-HiddenProcess {
         $process.StandardInput.Write($StandardInput)
         $process.StandardInput.Close()
         $process.WaitForExit()
-        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdout.Result; Error = $stderr.Result }
+        [void]$stderr.Result
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdout.Result }
     }
     finally {
         $process.Dispose()

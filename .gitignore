@@ -18,8 +18,8 @@ dist/
 /src-tauri/keys/
 *.key
 
-# Per-machine release settings (scripts/release.ps1). They hold live publish
-# keys. The tracked template is scripts/release.config.example.json.
+# Release settings that older release scripts kept per machine. A machine may
+# still hold one with live publish keys.
 /scripts/release.config.json
 
 # Packaged distributables that older release scripts wrote.
