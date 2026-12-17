@@ -76,6 +76,7 @@ function Invoke-Sign {
         throw 'Set TAURI_SIGNING_PRIVATE_KEY (or TAURI_SIGNING_PRIVATE_KEY_PATH) before signing.'
     }
     if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { throw 'Set TAURI_SIGNING_PRIVATE_KEY_PASSWORD before signing.' }
+    if ($env:TAURI_SIGNING_PRIVATE_KEY) { $env:TAURI_SIGNING_PRIVATE_KEY = $env:TAURI_SIGNING_PRIVATE_KEY.Trim() }
 
     foreach ($file in Get-ReleaseArtifacts -ArtifactDir $ArtifactDir -Version $Version) {
         $name = Split-Path -Leaf $file
@@ -83,7 +84,7 @@ function Invoke-Sign {
         Remove-Item -LiteralPath "$file.sig" -Force -ErrorAction SilentlyContinue
         $signed = Invoke-HiddenProcess -FilePath 'cargo' -Arguments @('tauri', 'signer', 'sign', '--app-version', $Version, $file)
         if ($signed.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$file.sig" -PathType Leaf)) {
-            throw "Signing $name failed with exit code $($signed.ExitCode). Its output is withheld because it can quote the key. Check that both signing secrets hold the updater key and its password."
+            throw "Signing $name failed with exit code $($signed.ExitCode). $(Get-SigningFailureHint ($signed.Output + $signed.Error))"
         }
         Write-Host "Signed $name"
     }

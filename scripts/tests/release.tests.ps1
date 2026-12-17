@@ -195,6 +195,20 @@ try {
     Assert-QuietFailure $run 'a refused connection'
     Assert-True ($run.Message -like '*HTTP status 0*') 'a refused connection reports status 0'
 
+    Write-Host 'signing failures'
+    $signerFailures = @(
+        @{ Output = "Error incorrect updater private key password: Wrong password for that key $Marker"; Names = 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD does not open'; What = 'a wrong passphrase' }
+        @{ Output = "Error incorrect updater private key password: Missing encoded key in secret key $Marker"; Names = 'not of the .key.pub file'; What = 'a key secret that is not a private key' }
+        @{ Output = "Error failed to decode base64 secret key: failed to convert base64 to utf8: $Marker"; Names = 'whole line of the .key file'; What = 'a key secret that is not base64 text' }
+        @{ Output = "Error Key generation aborted: Unable to find the private key"; Names = 'did not receive TAURI_SIGNING_PRIVATE_KEY'; What = 'a key that never reached the signer' }
+        @{ Output = "Error failed to sign file: $Marker"; Names = 'could not read the file'; What = 'a file the signer could not sign' }
+        @{ Output = "Error something else: $Marker"; Names = 'both signing secrets'; What = 'an unknown signer error' }
+    )
+    foreach ($failure in $signerFailures) {
+        $hint = Get-SigningFailureHint $failure.Output
+        Assert-True ($hint.Contains($failure.Names) -and -not $hint.Contains($Marker)) "$($failure.What) is named without quoting the signer"
+    }
+
     Write-Host 'script entry'
     $release = Join-Path $ScriptsDir 'release.ps1'
     $output = & pwsh -NoProfile -File $release -Mode Publish -ArtifactDir $Work -Server 'http://secret-marker.net' 2>&1 | Out-String

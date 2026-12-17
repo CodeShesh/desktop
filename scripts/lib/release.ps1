@@ -80,12 +80,29 @@ function Invoke-HiddenProcess {
         $process.StandardInput.Write($StandardInput)
         $process.StandardInput.Close()
         $process.WaitForExit()
-        [void]$stderr.Result
-        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdout.Result }
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdout.Result; Error = $stderr.Result }
     }
     finally {
         $process.Dispose()
     }
+}
+
+function Get-SigningFailureHint {
+    param([AllowEmptyString()][string]$SignerOutput)
+
+    if ($SignerOutput.Contains('Wrong password for that key')) {
+        return 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD does not open the key. Check the passphrase first, then that the key secret is the right .key file.'
+    }
+    if ($SignerOutput.Contains('incorrect updater private key password') -or $SignerOutput.Contains('failed to decode base64')) {
+        return 'TAURI_SIGNING_PRIVATE_KEY is not the text of a private key file. Enter the whole line of the .key file again, not of the .key.pub file.'
+    }
+    if ($SignerOutput.Contains('Unable to find the private key')) {
+        return 'The signer did not receive TAURI_SIGNING_PRIVATE_KEY. Check that the Sign step passes it.'
+    }
+    if ($SignerOutput.Contains('failed to sign file')) {
+        return 'The key opened, but the signer could not read the file or write its signature.'
+    }
+    return 'Check that both signing secrets hold the updater key and its passphrase.'
 }
 
 function Get-PublishFailureHint {

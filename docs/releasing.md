@@ -65,7 +65,7 @@ Before you retry anything that reached the Publish step, open `/admin/desktop` o
 - *HTTP status 429*: too many publish attempts from the runner's address. Wait an hour.
 - *HTTP status 0*: no answer. Check `SHESH_SERVER_URL` and that the server is up.
 
-**Signing failed.** The key or the passphrase secret is wrong. The signer's output is withheld because it can quote the key, so compare the secrets with the backup.
+**Signing failed.** The message says which secret to check first: the key, or its passphrase. The signer's own output is withheld because it can quote the key. See the messages in [signing-key.md](signing-key.md).
 
 **Verification failed.** The files were signed with a key that `tauri.conf.json` does not trust, or for another version. Never work around it: installations would reject the update. A key rotation is the one planned case, see [signing-key.md](signing-key.md).
 

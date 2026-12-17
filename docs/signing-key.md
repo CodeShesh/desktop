@@ -47,8 +47,8 @@ in a checkout cannot be committed by accident.
   runs from `main` only, and administrators cannot bypass the review.
 - Within that job only the signing step receives the key and its passphrase,
   through its environment. `tauri-cli` reads them from there
-  (`cargo tauri signer sign`). `scripts/release.ps1` never reads, prints or
-  stores them.
+  (`cargo tauri signer sign`). `scripts/release.ps1` only trims spaces and line
+  breaks from the ends of the key, in memory, and never prints or stores either.
 - The signer's output is never printed, on success or on failure: a decoding
   error can quote part of the key, and a printed signature would be valid for a
   file that is still downloadable.
@@ -171,6 +171,10 @@ the download counters in `/admin/desktop`.
 | --- | --- |
 | `Set TAURI_SIGNING_PRIVATE_KEY ... before signing` | The environment has no key secret, or the run did not get it |
 | `Set TAURI_SIGNING_PRIVATE_KEY_PASSWORD before signing` | The environment has no passphrase secret |
-| `Signing <file> failed with exit code <n>` | The key or the passphrase is wrong. Compare both secrets with the backup and the password manager |
+| `Signing <file> failed ... TAURI_SIGNING_PRIVATE_KEY_PASSWORD does not open the key` | The key decrypted with this passphrase fails its checksum. Most often the passphrase is wrong, so check it first against the password manager. If it is right, compare the key secret with the offline backup |
+| `Signing <file> failed ... TAURI_SIGNING_PRIVATE_KEY is not the text of a private key file` | The key secret is cut short, holds extra characters, or holds the `.key.pub` file. Enter the whole line of the `.key` file again |
+| `Signing <file> failed ... The signer did not receive TAURI_SIGNING_PRIVATE_KEY` | The Sign step of the workflow does not pass the key secret |
+| `Signing <file> failed ... the signer could not read the file or write its signature` | The secrets are fine. The unsigned file is missing or unreadable, or the runner could not write the signature |
+| `Signing <file> failed ... Check that both signing secrets` | The signer failed for another reason. Compare both secrets with the backup and the password manager |
 | `<file> does not verify against the updater public key in tauri.conf.json` | The file was signed with another key. During a rotation, see section 4. Otherwise stop and find out which key signed it |
 | `<file>.sig is signed for version [x], not y` | The signature belongs to another version. Release again from the version commit |
