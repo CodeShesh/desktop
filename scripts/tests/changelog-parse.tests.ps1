@@ -1,9 +1,9 @@
 ﻿<#
 .SYNOPSIS
-  Tests for the changelog parser/rewriter used by scripts\release.ps1.
+  Tests for the changelog parser used by scripts\release.ps1.
 
 .DESCRIPTION
-  Plain PowerShell — no Pester, no modules, nothing to install. Runs on
+  Plain PowerShell: no Pester, no modules, nothing to install. Runs on
   Windows PowerShell 5.1 and on PowerShell 7:
 
       pwsh          -File .\scripts\tests\changelog-parse.tests.ps1
@@ -166,7 +166,7 @@ $empty = New-TempChangelog -Text @'
 $r = Get-ChangelogNotes -Path $empty
 Assert-True  (-not $r.Ok)            'not Ok'
 Assert-Equal 'empty-both' $r.Reason  'Reason'
-Assert-Equal 'Changelog [Unreleased] is empty - add entries or pass -NotesHe/-NotesEn' (Get-ChangelogProblemText -Reason $r.Reason -Path $empty) 'the exact failure sentence'
+Assert-Equal 'Changelog [Unreleased] is empty. Add he and en bullets in the version PR.' (Get-ChangelogProblemText -Reason $r.Reason -Path $empty) 'the exact failure sentence'
 
 Start-Case 'edge case: he-only (a half-filled release is refused)'
 $heOnly = New-TempChangelog -Text @'
@@ -179,7 +179,7 @@ $r = Get-ChangelogNotes -Path $heOnly
 Assert-True  (-not $r.Ok)          'not Ok'
 Assert-Equal 'empty-en' $r.Reason  'Reason'
 Assert-Equal 1 $r.He.Count         'the he bullet was still parsed'
-Assert-True  ((Get-ChangelogProblemText -Reason $r.Reason) -match 'add entries or pass -NotesHe/-NotesEn') 'the failure sentence names the fix'
+Assert-Equal 'Changelog [0.2.0] has no en bullets. Add them in the version PR.' (Get-ChangelogProblemText -Reason $r.Reason -Section '0.2.0') 'the failure sentence names the section and the fix'
 
 Start-Case 'edge case: en-only'
 $enOnly = New-TempChangelog -Text @'
@@ -216,54 +216,6 @@ Start-Case 'edge case: empty file'
 $blank = New-TempChangelog -Text ''
 $r = Get-ChangelogNotes -Path $blank
 Assert-Equal 'no-section' $r.Reason 'Reason'
-
-Start-Case 'rewrite: [Unreleased] becomes the version, a fresh one is added'
-$path = New-TempChangelog -Text $Full
-$before = [System.IO.File]::ReadAllText($path)
-$res = Update-ChangelogForRelease -Path $path -Version '0.1.7' -Date '2026-07-27'
-$after = [System.IO.File]::ReadAllText($path)
-Assert-True  $res.Ok 'Ok'
-Assert-True  ($after -match '(?m)^## \[0\.1\.7\] - 2026-07-27\r?$')      'the released section is stamped'
-Assert-True  ($after -match '(?m)^## \[Unreleased\]\r?\n### he\r?\n### en\r?\n') 'a fresh empty [Unreleased] skeleton is on top'
-Assert-True  ($after.IndexOf('## [Unreleased]') -lt $after.IndexOf('## [0.1.7]')) '[Unreleased] comes first'
-Assert-True  ($after -match 'תיקון תקלה בהתחברות')                    'the bullets survived'
-Assert-True  ($after -match '(?m)^## \[0\.1\.6\] - 2026-07-26\r?$')      'older history untouched'
-Assert-Equal ($before.Length + "## [Unreleased]`r`n### he`r`n### en`r`n`r`n".Length + ('## [0.1.7] - 2026-07-27'.Length - '## [Unreleased]'.Length)) $after.Length 'exactly the skeleton + the renamed heading changed'
-
-Start-Case 'rewrite: the released bullets are now readable under the new version'
-$rolled = Get-ChangelogNotes -Path $path
-Assert-Equal 'empty-both' $rolled.Reason 'the new [Unreleased] is empty'
-$stamped = Get-ChangelogNotes -Path $path -Section '0.1.7'
-Assert-Equal 2 $stamped.He.Count 'the he bullets moved into [0.1.7]'
-Assert-Equal 2 $stamped.En.Count 'the en bullets moved into [0.1.7]'
-
-Start-Case 'rewrite: line endings and BOM survive'
-$lfPath = New-TempChangelog -Text $Full -Lf
-[void](Update-ChangelogForRelease -Path $lfPath -Version '9.9.9' -Date '2026-01-01')
-$lfBytes = [System.IO.File]::ReadAllBytes($lfPath)
-Assert-Equal 0 (([regex]::Matches([System.Text.Encoding]::UTF8.GetString($lfBytes), "`r`n")).Count) 'an LF file stays LF'
-Assert-True  ($lfBytes[0] -ne 0xEF) 'a file without a BOM does not gain one'
-
-$bomPath = New-TempChangelog -Text $Full -Bom
-[void](Update-ChangelogForRelease -Path $bomPath -Version '9.9.9' -Date '2026-01-01')
-$bomBytes = [System.IO.File]::ReadAllBytes($bomPath)
-Assert-True ($bomBytes[0] -eq 0xEF -and $bomBytes[1] -eq 0xBB -and $bomBytes[2] -eq 0xBF) 'a file with a BOM keeps exactly one'
-Assert-Equal 1 (([regex]::Matches([System.Text.Encoding]::UTF8.GetString($bomBytes), [string][char]0xFEFF)).Count) 'no second BOM was introduced'
-
-Start-Case 'rewrite: -WhatIfText does not touch the file'
-$dry = New-TempChangelog -Text $Full
-$sha = (Get-FileHash -LiteralPath $dry -Algorithm SHA256).Hash
-$res = Update-ChangelogForRelease -Path $dry -Version '0.2.0' -Date '2026-08-01' -WhatIfText
-Assert-True  $res.Ok 'Ok'
-Assert-True  ($res.Text -match '(?m)^## \[0\.2\.0\] - 2026-08-01\r?$') 'the new text is returned'
-Assert-Equal $sha (Get-FileHash -LiteralPath $dry -Algorithm SHA256).Hash 'the file on disk is byte-identical'
-
-Start-Case 'rewrite: refuses a file with no [Unreleased]'
-$res = Update-ChangelogForRelease -Path $noHeader -Version '1.0.0'
-Assert-True  (-not $res.Ok)            'not Ok'
-Assert-Equal 'no-section' $res.Reason  'Reason'
-$res = Update-ChangelogForRelease -Path (Join-Path $Work 'nope.md') -Version '1.0.0'
-Assert-Equal 'file-not-found' $res.Reason 'a missing file is reported, not thrown'
 
 Start-Case 'the real repository changelog matches the format'
 $r = Get-ChangelogNotes -Path (Join-Path $RepoRoot 'CHANGELOG.md')

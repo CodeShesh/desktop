@@ -14,7 +14,7 @@ dist/
 *.vault.tmp
 *.vault.bak
 
-# Updater signing keys — NEVER commit the private key
+# Updater signing keys: never commit the private key
 /src-tauri/keys/
 *.key
 
@@ -22,5 +22,5 @@ dist/
 # keys. The tracked template is scripts/release.config.example.json.
 /scripts/release.config.json
 
-# Packaged distributables (scripts/package-releases.ps1): build output.
+# Packaged distributables that older release scripts wrote.
 /releases/

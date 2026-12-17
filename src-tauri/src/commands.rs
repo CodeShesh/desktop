@@ -3560,7 +3560,14 @@ fn portable_install(
         &format!("portable install into {}", current_exe.display()),
     );
 
-    let staged = crate::selfupdate::stage_update(bytes, signature, true, &current_exe, log)?;
+    let staged = crate::selfupdate::stage_update(
+        bytes,
+        signature,
+        crate::selfupdate::UPDATER_PUBKEY_B64,
+        true,
+        &current_exe,
+        log,
+    )?;
     let hidden = app
         .get_webview_window("main")
         .and_then(|w| w.is_visible().ok())

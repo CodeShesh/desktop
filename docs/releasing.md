@@ -1,164 +1,89 @@
 # Releasing the desktop app
 
-A release builds the app, signs it with the updater key, packages the installer and the portable ZIP, and publishes them to the Code Shesh server, which serves the downloads and the updates the app checks for.
+A release builds the app, signs the installer and the portable ZIP with the updater key, and publishes both to a Shesh server, which serves the downloads and the updates that installations check for.
 
-`scripts/release.ps1` does all of it in one command on a Windows machine that holds the signing key. This document describes that local path. The output goes to `releases/`, which is build output and is not tracked.
+Releases run on GitHub Actions, in the [Release workflow](../.github/workflows/release.yml). Nothing is built, signed or published on a personal machine.
 
-## The one command
+## The flow
 
-```powershell
-.\scripts\release.ps1
-```
+1. **Open a version pull request.** It changes only the version and the notes:
+   - `version` in `src-tauri/tauri.conf.json` and in `src-tauri/Cargo.toml`, to the same number;
+   - the `shesh_desktop` entry in `src-tauri/Cargo.lock`, to the same number, because CI builds with `--locked`;
+   - `CHANGELOG.md`: rename `## [Unreleased]` to `## [<version>] - <date>`, and add an empty `## [Unreleased]` with `### he` and `### en` above it.
+2. **Merge it** once CI is green.
+3. **Start the workflow.** Actions, Release, Run workflow, branch `main`, and pick the target: `dev` or `prod`. The target has no default.
+4. **The build job** builds the app without signing and keeps the two files as a workflow artifact for one day. It holds no secret. It stops early when the changelog has no `[<version>]` section with lines in both languages, or when the two version numbers differ.
+5. **Approve the release job.** It waits for a reviewer of the target's environment. Check that the run's commit is the version commit on `main` and that the target is the one you meant, then approve.
+6. **The release job** signs both files, verifies both signatures with minisign against the public key in `tauri.conf.json`, checks the version each was signed for, and publishes. The log names the files and the steps, never a key, a signature or the server's answer.
+7. **Check the version** in `/admin/desktop` on the target server. Every publish clears the minimum supported version, so set it there now when this release should be a required update.
 
-It runs preflight checks, builds the app signed (`cargo tauri build` inside an MSVC environment), checks that the `.sig` files exist, packages the portable ZIP, organises everything into `releases/desktop/<version>/`, optionally publishes it, and prints a summary of every file with its size and SHA-256.
+Release to `dev` first, install the update from there, and only then dispatch the same commit to `prod`.
 
-```powershell
-.\scripts\release.ps1              # build, sign and organise
-.\scripts\release.ps1 -SkipBuild   # no build, only re-organise existing artifacts
-.\scripts\release.ps1 -BumpPatch   # 0.1.0 -> 0.1.1, then build
-.\scripts\release.ps1 -BumpMinor   # 0.1.0 -> 0.2.0, then build
-.\scripts\release.ps1 -Publish     # and upload and publish the release to the server
-```
+## Environments and approval
 
-The bump flags change the version in both `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`. Every external call has a time limit, so the script cannot hang. A missing installer signature stops the run, because without a `.sig` no installation can update.
+Each target is a GitHub environment that holds that target's secrets.
 
-The build needs `tauri-cli` 2.12 or newer. Quote the version when installing it: `cargo install tauri-cli --version "^2" --locked`. Without the quotes, `cmd` drops the `^` and installs an old exact version that cannot build this repository's NSIS template.
+| Environment | Reviewer | Branches |
+| --- | --- | --- |
+| `desktop-release-dev` | `ShlomiPorush` | `main` only |
+| `desktop-release-prod` | `ShlomiPorush` | `main` only |
 
-The signing key is passphrase protected. The script takes the passphrase from `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` or from a hidden prompt, and never prints it. See [signing-key.md](signing-key.md).
+Administrators cannot bypass the review. A run from any other branch builds nothing and never reaches the environment.
 
-## Publishing to the server
+| Secret | Holds | Comes from |
+| --- | --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | The contents of the updater key file | The offline backup of the key, see [signing-key.md](signing-key.md) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The key's passphrase | The password manager |
+| `SHESH_PUBLISH_KEY` | The target server's publish key | `/admin/desktop` on that server, publish key, generate. It is shown once, and a new key replaces the old one |
+| `SHESH_SERVER_URL` | The target server's address, `https://` and the host only | The server's own address |
 
-```powershell
-# A new release end to end: server from the config, notes from the changelog
-.\scripts\release.ps1 -BumpPatch -Publish
+The owner enters secrets in the repository settings, Environments, or with `gh secret set <name> --env <environment>`, which reads the value from a hidden prompt. A secret never passes through a file, a chat or an agent. Each secret reaches only the step that uses it: the signing step gets the key and its passphrase, the publish step gets the publish key and the address.
 
-# Production needs the explicit target
-.\scripts\release.ps1 -BumpPatch -Publish -Target prod
+The publish step refuses an address that is not `https`, that carries a path, a query or a user name, or that is a placeholder or local name, and a publish key that is not in the server's format.
 
-# A draft on a test server, for review before it goes live
-.\scripts\release.ps1 -Draft -Target dev
-```
+## When something fails
 
-The publish step creates the version on the server, uploads the installer and the portable ZIP with their signatures, and publishes. It ends by printing the download URLs. It changes nothing local: if publishing fails, `releases/` is intact and can be published again or uploaded by hand.
+Before you retry anything that reached the Publish step, open `/admin/desktop` on the target server and look at the version.
 
-### The config file
-
-`scripts/release.config.json` holds the server addresses and their publish keys, so neither has to be typed again. It is per machine and is not tracked, because it holds live credentials. Start from the tracked template:
-
-```powershell
-if (-not (Test-Path scripts\release.config.json)) { Copy-Item scripts\release.config.example.json scripts\release.config.json }
-```
-
-```json
-{
-  "servers": {
-    "dev":  { "url": "https://dev.example.test", "publishKey": "<the dev key>" },
-    "prod": { "url": "https://shesh.net",        "publishKey": "<the prod key>" }
-  },
-  "defaultTarget": "dev",
-  "defaultChannel": "stable",
-  "publishKeyFile": "%USERPROFILE%\\.shesh\\publish-key.txt"
-}
-```
-
-| Field | Meaning |
+| What you see | What to do |
 | --- | --- |
-| `servers` | A map from a name to a server. A value is a URL string or an object with `url` and an optional `publishKey` |
-| `servers.<name>.publishKey` | That server's own publish key. Each server has a different key |
-| `defaultTarget` | The name used when `-Target` is omitted. It must exist in `servers` |
-| `defaultChannel` | `stable` or `beta`, used when `-Channel` is omitted |
-| `publishKey` | One key for every server. A per-server key wins over it |
-| `publishKeyFile` | A file that holds the key. Environment variables such as `%USERPROFILE%` are expanded |
+| The run failed before Publish | Nothing reached the server. Fix the cause, then re-run the failed job |
+| The version is published | The release is done, even when the job failed: the server commits the publish before it answers. Do not re-run |
+| The version is archived | Do not re-run. Release a new version |
+| A draft of the version | Check its files and its minimum version, then re-run the failed job. The server reuses the draft |
+| No such version | Re-run the failed job |
 
-Precedence: `-Server` wins over `-Target`, which wins over `defaultTarget`. The preflight prints the address and where it came from. With no config file the script uses `https://shesh.net` as its only built-in server and names the template to copy. A config that is not valid JSON stops the run with a message that says what to fix.
+**Re-run or dispatch again.** Re-running the failed `release` job keeps the run's commit and its unsigned files, while the artifact lives. A new dispatch builds whatever `main` holds now, so before dispatching again check that `main` still carries the version you meant. If anything else has merged since, either re-run the old run or make a new version pull request.
 
-**Production is never a default.** Publishing to `prod` always needs an explicit `-Target prod`, even when `defaultTarget` is `prod`. `-Server https://shesh.net` also counts as explicit. A production release reaches every installation and cannot be taken back.
+**The artifact expired.** The unsigned files live for one day. When the approval comes later, the release job cannot fetch them: dispatch again.
 
-### The publish key
+**The answers the publish step names:**
 
-1. On the server, open `/admin/desktop`, choose **publish key**, and generate one. It is shown once; the server keeps only a hash. Generating a new key invalidates the old one.
-2. Put it in `scripts/release.config.json`, next to the server it belongs to.
+- *HTTP status 401*: the server refused `SHESH_PUBLISH_KEY`. Generate a new key in `/admin/desktop` and replace the secret.
+- *HTTP status 409*: the version is already published or archived. Release a new version.
+- *HTTP status 413*: the server refused the upload size.
+- *HTTP status 429*: too many publish attempts from the runner's address. Wait an hour.
+- *HTTP status 0*: no answer. Check `SHESH_SERVER_URL` and that the server is up.
 
-The script looks for the key in this order and uses the first it finds:
+**Signing failed.** The key or the passphrase secret is wrong. The signer's output is withheld because it can quote the key, so compare the secrets with the backup.
 
-1. `-PublishKey "<key>"`. Least preferred: it lands in the shell history.
-2. `servers.<target>.publishKey` in the config. The normal path.
-3. The top-level `publishKey` in the config.
-4. The file named by `publishKeyFile`.
-5. `$env:SHESH_PUBLISH_KEY`.
+**Verification failed.** The files were signed with a key that `tauri.conf.json` does not trust, or for another version. Never work around it: installations would reject the update. A key rotation is the one planned case, see [signing-key.md](signing-key.md).
 
-A `-Server` URL that the config does not list never gets a per-server key. The key is never printed and never appears on a child process's command line. It grants access to the three publish endpoints only.
+## Concurrency
 
-### Release notes and the changelog
+Runs for one target queue, because two runs would upload into one draft. A third run that is queued for the same target replaces the second one while it waits.
 
-Notes come from the `## [Unreleased]` section of `CHANGELOG.md`, unless `-NotesHe` and `-NotesEn` are given. Every change adds one short line in each language as it is made:
+## Running a mode by hand
 
-```markdown
-## [Unreleased]
-### he
-- תיאור קצר של השינוי
-### en
-- One short line describing the change
-```
-
-Both lists must have at least one line, or the publish stops: this text is what users read in the update dialog. A successful `-Publish` closes `[Unreleased]` into `[<version>] - <date>` and opens a new empty `[Unreleased]` above it. `-Draft` and a failed publish leave the file untouched. Notes given on the command line bypass the changelog, and that run does not close `[Unreleased]`.
-
-### What stops a publish
-
-- **The version is already published.** The server answers 409. A shipped release is never overwritten, because installations already trust its signature. Bump the version.
-- **The installer has no `.sig`.** The run stops before anything is uploaded.
-- **A missing or wrong key.** The server answers 401, and the script explains how to generate and store a key.
-- **An unreachable server.** The preflight checks the address before the build.
-
-Running again after a failure is safe: the server reuses the existing draft of the same version. Before a re-run, open the version in `/admin/desktop`. If it is already published, do nothing. If it is a leftover draft, check its files and its minimum version first, because a reused draft keeps the values it had.
-
-### Flags
-
-| Flag | Meaning |
-| --- | --- |
-| `-Publish` | Upload and publish |
-| `-Draft` | Upload and leave the version as a draft to approve in `/admin/desktop`. Implies `-Publish`, and never closes the changelog |
-| `-Target <name>` | A server from the config by name |
-| `-Config <path>` | Another config file. The default is `scripts\release.config.json` |
-| `-Server <url>` | An explicit address. Wins over `-Target` |
-| `-Channel stable\|beta` | The release channel |
-| `-NotesHe`, `-NotesEn` | Notes per language. Win over the changelog |
-| `-MinSupported <version>` | Installations below this version get a required update. Each can postpone it up to three times for that version, and is then blocked until it updates |
-| `-PublishKey <key>` | Avoid; see above |
-
-## Organising only
-
-```powershell
-pwsh -File scripts/package-releases.ps1
-```
-
-It copies the installer, the portable ZIP and their signatures from the build folders into `releases/desktop/<version>/`, with a `README.txt` and `SHA256SUMS.txt`. It reads the version from `src-tauri/tauri.conf.json`. Run `cargo tauri build` and `scripts/package-portable.ps1` first.
-
-```
-releases/
-  desktop/<version>/
-    Code-Shesh-Setup-<version>.exe          installer, regular or portable mode
-    Code-Shesh-Setup-<version>.exe.sig      updater signature
-    Code-Shesh-Portable-<version>.zip       portable build, no installer
-    Code-Shesh-Portable-<version>.zip.sig   updater signature
-    SHA256SUMS.txt
-    README.txt
-```
-
-## Publishing by hand
-
-When no publish key is available:
-
-1. Open `/admin/desktop` on the server and create a version with the number from `tauri.conf.json` and the notes.
-2. Upload `Code-Shesh-Setup-<version>.exe` and `Code-Shesh-Portable-<version>.zip` from `releases/desktop/<version>/`, each with its `.sig`.
-3. Set the version to published. Only then can users download it and update to it.
-
-Without the `.sig` files the admin page shows a warning, and installations cannot verify the update.
+`scripts/release.ps1` has the four modes the workflow uses: `-Mode Build`, `Sign`, `Verify` and `Publish`, each with `-ArtifactDir`. The workflow is the release path. Running the modes elsewhere is for debugging the scripts, not for releasing.
 
 ## Tests
 
 ```powershell
 pwsh -File scripts/tests/changelog-parse.tests.ps1
-pwsh -File scripts/tests/release-config.tests.ps1
 pwsh -File scripts/tests/updater-signature.tests.ps1
+pwsh -File scripts/tests/release.tests.ps1
+pwsh -File scripts/tests/release-verify.tests.ps1 -Minisign <path to minisign.exe>
 ```
+
+`release.tests.ps1` runs the whole publish sequence against a server on the loopback address. `release-verify.tests.ps1` signs with a one-time key and needs minisign, which `scripts/install-minisign.ps1` downloads and checks. CI runs all four.

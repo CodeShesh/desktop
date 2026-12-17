@@ -33,10 +33,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Installs the release that rust-toolchain.toml names, the one releases build with.
       - name: Install the Rust toolchain
         run: >
-          rustup toolchain install stable --profile minimal --component rustfmt --component clippy &&
-          rustup default stable &&
+          rustup toolchain install &&
           rustc --version && cargo fmt --version && cargo clippy --version
 
       - name: Cache the cargo registry and build artifacts
@@ -66,14 +66,23 @@ jobs:
         working-directory: .
         run: node tests-js/password-strength.test.js
 
+      - name: Install minisign
+        id: minisign
+        working-directory: .
+        run: pwsh -NoProfile -File scripts/install-minisign.ps1 -Destination "$env:RUNNER_TEMP\minisign"
+
       - name: Run the release script tests
         working-directory: .
+        env:
+          MINISIGN: ${{ steps.minisign.outputs.path }}
         run: |
           pwsh -NoProfile -File scripts/tests/changelog-parse.tests.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pwsh -NoProfile -File scripts/tests/release-config.tests.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pwsh -NoProfile -File scripts/tests/updater-signature.tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File scripts/tests/release.tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File scripts/tests/release-verify.tests.ps1 -Minisign $env:MINISIGN
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   audit:

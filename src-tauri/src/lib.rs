@@ -61,7 +61,8 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION")
             ),
         );
-        if selfupdate::run_pending_boot_swap(&exe, &log, background) {
+        if selfupdate::run_pending_boot_swap(&exe, &log, background, selfupdate::UPDATER_PUBKEY_B64)
+        {
             std::process::exit(0);
         }
 

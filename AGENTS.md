@@ -24,8 +24,8 @@ cd ..
 node tests-js/run.js
 node tests-js/password-strength.test.js
 pwsh -File scripts/tests/changelog-parse.tests.ps1
-pwsh -File scripts/tests/release-config.tests.ps1
 pwsh -File scripts/tests/updater-signature.tests.ps1
+pwsh -File scripts/tests/release.tests.ps1
 ```
 
 [docs/development.md](docs/development.md) has the full setup, including the browser tests in `tests-js/`.
@@ -39,7 +39,7 @@ Breaking one is a defect.
 3. **No hardcoded user-facing text.** Every string lives in `ui/i18n/he.json` and `ui/i18n/en.json`, with the same keys and the same placeholders in both. Errors that come from Rust are `snake_case` codes, never sentences, and the interface translates them.
 4. **Every change adds its changelog lines.** One short line in Hebrew under `### he` and one in English under `### en`, in the `## [Unreleased]` section of `CHANGELOG.md`, in the same pull request. The release turns that section into the update notes users read.
 5. **Test data uses fake domains only**: `example.com`, `.test`, `.invalid`. Never a real person's name, email address, user name, home folder or network address.
-6. **No working secret in a tracked file.** A password, PIN or key that a test creates for itself is random for each run (see the `Uuid::new_v4()` passwords in the vault tests and `New-TestPublishKey` in `scripts/tests/release-config.tests.ps1`). The only fixed secret-shaped values are the compatibility vectors in `src-tauri/tests/fixtures/`, `tests-js/fixtures/` and `tests-js/expected-site.json`, which prove that files written by other programs and older builds still load. Each one that gitleaks flags is allowlisted in `.gitleaks.toml` by exact file, never by folder.
+6. **No working secret in a tracked file.** A password, PIN or key that a test creates for itself is random for each run (see the `Uuid::new_v4()` passwords in the vault tests, `New-PublishKey` in `scripts/tests/release.tests.ps1` and the one-time updater keys in `src-tauri/tests/support/updater_signing.rs`). The only fixed secret-shaped values are the compatibility vectors in `src-tauri/tests/fixtures/`, `tests-js/fixtures/` and `tests-js/expected-site.json`, which prove that files written by other programs and older builds still load. Each one that gitleaks flags is allowlisted in `.gitleaks.toml` by exact file, never by folder.
 7. **No comments in code.** Make the code explain itself through names, structure and types. Configuration files may explain a setting.
 
 ## Public repository rules
@@ -48,7 +48,7 @@ Breaking one is a defect.
 - Never name internal hosts, private servers or customers. A server address in a test, an example or a document is `https://shesh.net` or an `example.test` name.
 - A dependency, a GitHub Action or a toolchain version is adopted only after it has been public for at least seven days. Dependabot's `cooldown` enforces this for version updates, but not for security updates, so a security-update pull request merges only when the new version has been public for seven days.
 - Every action in a workflow is pinned to a full commit SHA. A downloaded tool is pinned to a version and checked against its SHA-256.
-- Workflows get `permissions: contents: read` and no secrets, unless the owner decides otherwise for a specific workflow.
+- Workflows get `permissions: contents: read` and no secrets, unless the owner decides otherwise for a specific workflow. The Release workflow is that exception: its secrets live in two environments that only the owner can approve, see [docs/releasing.md](docs/releasing.md).
 - Adding a collaborator to this repository is a security decision for the owner.
 - The owner merges.
 
@@ -56,4 +56,5 @@ Breaking one is a defect.
 
 - `tests-js/site-parsers.js` mirrors the website's import parsers, and `tests-js/run.js` runs them over `tests-js/fixtures/` against `tests-js/expected-site.json`. `src-tauri/src/portable.rs` checks the Rust parsers against the same snapshot. Change both sides together.
 - The updater public key is embedded twice, in `src-tauri/tauri.conf.json` and in `src-tauri/src/selfupdate.rs`. A test fails if they differ. The rotation takes two releases: [docs/signing-key.md](docs/signing-key.md).
+- `rust-toolchain.toml` names the Rust release that CI and the Release workflow build with. `scripts/install-minisign.ps1` names the minisign release, and `.github/workflows/release.yml` the `tauri-cli` version, which follows the minor version of the `tauri` crate in `src-tauri/Cargo.toml`. Move them deliberately, each after seven days.
 - The brand icons in `ui/assets/brands/` and the list in `ui/brands.js` must match one for one. Every icon is the icon of the same name in the Simple Icons release named in `THIRD_PARTY_NOTICES.md`, with only the theme `<style>` added, and has no explicit `license` in that release's data.

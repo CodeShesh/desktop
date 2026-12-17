@@ -167,6 +167,9 @@ windows-sys = { version = "0.61", features = [
 tauri-build = { version = "2", optional = true , features = [] }
 
 [dev-dependencies]
+# The signer tauri-cli uses. Tests sign their update fixtures with a one-time
+# key, so no tracked file carries a signature made with the real updater key.
+minisign = "=0.10.0"
 qrcode = "0.15.0"
 tempfile = "3"
 

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Changelog reader/writer for the Code Shesh release pipeline.
+  Changelog reader for the Code Shesh release pipeline.
 
 .DESCRIPTION
   Pure PowerShell (5.1 and 7), no external modules. Dot-source it:
@@ -169,52 +169,15 @@ function Get-ChangelogNotes {
     return $out
 }
 
-function Update-ChangelogForRelease {
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][string]$Version,
-        [string]$Date = (Get-Date -Format 'yyyy-MM-dd'),
-        [string]$Section = 'Unreleased',
-        [switch]$WhatIfText
-    )
-
-    $out = @{ Ok = $false; Reason = 'file-not-found'; Version = $Version; Date = $Date; Text = '' }
-    if (-not (Test-Path -LiteralPath $Path)) { return $out }
-
-    $file = Read-ChangelogFileText -Path $Path
-    $parsed = ConvertFrom-ChangelogText -Text $file.Text -Section $Section
-    if (-not $parsed.Found) { $out.Reason = 'no-section'; return $out }
-
-    $lines = New-Object System.Collections.ArrayList
-    foreach ($l in $parsed.Lines) { [void]$lines.Add($l) }
-
-    $idx = $parsed.HeadingIdx
-    $lines[$idx] = "## [$Version] - $Date"
-    $skeleton = @("## [$Section]", '### he', '### en', '')
-    for ($k = $skeleton.Count - 1; $k -ge 0; $k--) { $lines.Insert($idx, $skeleton[$k]) }
-
-    $text = ($lines.ToArray() -join $file.Newline)
-
-    $out.Text = $text
-    $out.Ok = $true
-    $out.Reason = 'ok'
-
-    if (-not $WhatIfText) {
-        $encoding = New-Object System.Text.UTF8Encoding($file.Bom)
-        [System.IO.File]::WriteAllText($Path, $text, $encoding)
-    }
-    return $out
-}
-
 function Get-ChangelogProblemText {
-    param([Parameter(Mandatory)][string]$Reason, [string]$Path = '')
+    param([Parameter(Mandatory)][string]$Reason, [string]$Path = '', [string]$Section = 'Unreleased')
 
     switch ($Reason) {
         'file-not-found' { return "Changelog not found: $Path" }
-        'no-section' { return "Changelog has no '## [Unreleased]' section: $Path" }
-        'empty-both' { return 'Changelog [Unreleased] is empty - add entries or pass -NotesHe/-NotesEn' }
-        'empty-he' { return 'Changelog [Unreleased] is empty - add entries or pass -NotesHe/-NotesEn (the "### he" list has no bullets)' }
-        'empty-en' { return 'Changelog [Unreleased] is empty - add entries or pass -NotesHe/-NotesEn (the "### en" list has no bullets)' }
+        'no-section' { return "Changelog has no '## [$Section]' section: $Path" }
+        'empty-both' { return "Changelog [$Section] is empty. Add he and en bullets in the version PR." }
+        'empty-he' { return "Changelog [$Section] has no he bullets. Add them in the version PR." }
+        'empty-en' { return "Changelog [$Section] has no en bullets. Add them in the version PR." }
         default { return "Changelog could not be used ($Reason): $Path" }
     }
 }
