@@ -49,7 +49,7 @@ Breaking one is a defect.
 - Never name internal hosts, private servers or customers. A server address in a test, an example or a document is `https://shesh.net` or an `example.test` name.
 - A dependency, a GitHub Action or a toolchain version is adopted only after it has been public for at least seven days. Dependabot's `cooldown` enforces this for version updates, but not for security updates, so a security-update pull request merges only when the new version has been public for seven days.
 - Every action in a workflow is pinned to a full commit SHA. A downloaded tool is pinned to a version and checked against its SHA-256.
-- Workflows get `permissions: contents: read` and no secrets, unless the owner decides otherwise for a specific workflow. The Release workflow is that exception: its secrets live in two environments that only the owner can approve, see [docs/releasing.md](docs/releasing.md).
+- Workflows get `permissions: contents: read` and no secrets, unless the owner decides otherwise for a specific workflow. The Release workflow is that exception: its signing and publishing secrets live in two environments that only the owner can approve. A third environment, `desktop-record`, holds only the token that records each release in GlikMedia/Shesh. See [docs/releasing.md](docs/releasing.md).
 - Adding a collaborator to this repository is a security decision for the owner.
 - The owner merges.
 
