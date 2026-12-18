@@ -18,21 +18,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Skips the build and the audit when a pull request or push touches only
-  # the files listed below. A skipped job counts as passed for the required
-  # checks. If this job fails, or on a manual run, every job runs.
+  # Skips the build and the audit when a pull request to main or a push to
+  # main touches only the files listed below. A skipped job counts as passed
+  # for the required checks. Pull requests to any other branch, manual runs,
+  # and a failed filter run every job, so checks that were skipped against
+  # another base never stand when a pull request is retargeted to main.
+  # The filter diffs with git (token ''), so the pull request file API's
+  # 3,000-file limit cannot hide a changed file.
   # CHANGELOG.md is not listed: the release script tests read it.
-  # predicate-quantifier applies to every filter: a file must match all of a
-  # filter's patterns, so a filter with several files names them in one brace.
   changes:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
       app: ${{ steps.filter.outputs.app }}
-      lockfile: ${{ steps.filter.outputs.lockfile }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +41,7 @@ jobs:
         id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
+          token: ''
           base: ${{ github.event_name == 'push' && github.ref || '' }}
           predicate-quantifier: every
           filters: |
@@ -52,8 +53,6 @@ jobs:
               - '!SECURITY.md'
               - '!THIRD_PARTY_NOTICES.md'
               - '!LICENSE'
-            lockfile:
-              - '{src-tauri/Cargo.lock,.github/workflows/ci.yml}'
 
   desktop:
     needs: changes
@@ -129,7 +128,7 @@ jobs:
     needs: changes
     if: >-
       !cancelled() &&
-      (needs.changes.result != 'success' || needs.changes.outputs.lockfile == 'true')
+      (needs.changes.result != 'success' || needs.changes.outputs.app == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
