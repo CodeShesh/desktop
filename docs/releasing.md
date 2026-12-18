@@ -47,6 +47,7 @@ The publish step refuses an address that is not `https`, that carries a path, a 
 ## Where the outcome is recorded
 
 At the end of an attempt, the `record` job adds a deployment to the private repository GlikMedia/Shesh, in the environment `desktop-dev` or `desktop-prod`.
+- GitHub labels the record with its ref, the tag `desktop-v<version>`. The first attempt of a version creates that tag in GlikMedia/Shesh, on the head of its `main` at that moment, and later attempts of the same version reuse it. So the commit GitHub shows beside the record is a Shesh commit, not one of this repository. A failed attempt creates the tag too. When the build failed before it read the version, the ref is `main`.
 - The record carries the version, this repository's commit and the attempt.
 - Its status is `success` when the release was published, and `failure` when the build or the release job failed. A rejected review also counts as a failed release job. The status is `error` when a job was cancelled or skipped. A cancelled publish may still have reached the server, so check `/admin/desktop`.
 - Its log link opens that attempt of the run.
@@ -58,7 +59,7 @@ Never re-run the `record` job on its own: it would record the earlier jobs' resu
 `SHESH_DEPLOYMENTS_TOKEN`, in the `desktop-record` environment, is a fine-grained personal access token:
 - resource owner GlikMedia;
 - the repository Shesh only;
-- the permission Deployments, read and write, and nothing else.
+- the permissions Contents, read and write, for the tag, and Deployments, read and write, and nothing else.
 
 When it expires, the record job shows a warning and the release is not affected. Create a new token and replace the secret with `gh secret set SHESH_DEPLOYMENTS_TOKEN --env desktop-record --repo CodeShesh/desktop`.
 
