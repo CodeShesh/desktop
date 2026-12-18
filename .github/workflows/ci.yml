@@ -18,8 +18,47 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips the build and the audit when a pull request or push touches only
+  # the files listed below. A skipped job counts as passed for the required
+  # checks. If this job fails, or on a manual run, every job runs.
+  # CHANGELOG.md is not listed: the release script tests read it.
+  changes:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+      lockfile: ${{ steps.filter.outputs.lockfile }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Work out what this run touched
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          base: ${{ github.event_name == 'push' && github.ref || '' }}
+          predicate-quantifier: every
+          filters: |
+            app:
+              - '**'
+              - '!docs/**'
+              - '!README.md'
+              - '!AGENTS.md'
+              - '!SECURITY.md'
+              - '!THIRD_PARTY_NOTICES.md'
+              - '!LICENSE'
+            lockfile:
+              - 'src-tauri/Cargo.lock'
+              - '.github/workflows/ci.yml'
+
   desktop:
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: >-
+      !cancelled() && github.event_name != 'schedule' &&
+      (needs.changes.result != 'success' || needs.changes.outputs.app == 'true')
     # Windows, because the app ships for Windows only and its #[cfg(windows)]
     # code is linted and tested only on a Windows runner.
     runs-on: windows-latest
@@ -86,6 +125,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   audit:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.lockfile == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
