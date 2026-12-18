@@ -79,3 +79,4 @@ node render-desktop-cards.js
 ## Changelog
 
 Every change adds one short line in Hebrew and one in English under `## [Unreleased]` in `CHANGELOG.md`, in the same pull request. The release turns that section into the version's notes. See [releasing.md](releasing.md).
+
