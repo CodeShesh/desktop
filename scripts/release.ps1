@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   The release workflow (.github/workflows/release.yml) runs each mode as its
-  own step, and docs/releasing.md describes the flow. Every mode works on one
+  own step, and docs/desktop/releasing.md in GlikMedia/Shesh describes the flow. Every mode works on one
   artifact directory that holds the installer, the portable zip and their
   updater signatures.
 

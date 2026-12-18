@@ -47,7 +47,6 @@ jobs:
           filters: |
             app:
               - '**'
-              - '!docs/**'
               - '!README.md'
               - '!AGENTS.md'
               - '!SECURITY.md'

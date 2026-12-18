@@ -186,7 +186,7 @@ try {
 
     $run = Invoke-Sequence -Responses @(@{ Status = 409; Body = "{`"detail`":`"$Marker`"}" })
     Assert-QuietFailure $run 'an existing version'
-    Assert-True ($run.Message -like '*docs/releasing.md*') 'an existing version points at the recovery steps'
+    Assert-True ($run.Message -like '*docs/desktop/releasing.md*') 'an existing version points at the recovery steps'
 
     $run = Invoke-Sequence -Responses @(@{ Status = 200; Body = '{"version":{}}' })
     Assert-QuietFailure $run 'a create answer without an id'

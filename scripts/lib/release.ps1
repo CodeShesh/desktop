@@ -111,7 +111,7 @@ function Get-PublishFailureHint {
     switch ($Status) {
         0 { return 'No answer from the server. Check that SHESH_SERVER_URL points at a running Shesh server.' }
         401 { return 'The server refused the publish key. Check SHESH_PUBLISH_KEY for this environment.' }
-        409 { return 'This version is already published or archived on the server. Follow the recovery steps in docs/releasing.md.' }
+        409 { return 'This version is already published or archived on the server. Follow the recovery steps in docs/desktop/releasing.md in GlikMedia/Shesh.' }
         413 { return 'The server refused the upload as too large.' }
         429 { return 'Too many publish attempts from this address. Wait an hour and run the release job again.' }
         default { return 'See the server log for the reason.' }

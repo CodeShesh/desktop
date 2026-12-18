@@ -1,7 +1,7 @@
 name: Release
 
-# Builds, signs and publishes one desktop release. docs/releasing.md is the
-# runbook. Only the owner starts it, from main, after the version PR is merged.
+# Builds, signs and publishes one desktop release. docs/desktop/releasing.md
+# in GlikMedia/Shesh is the runbook. Only the owner starts it, from main, after the version PR is merged.
 on:
   workflow_dispatch:
     inputs:
@@ -198,5 +198,5 @@ jobs:
           jq -n --arg state "$state" --arg description "$description" --arg log_url "$LOG_URL" \
             '{state: $state, description: $description, log_url: $log_url}' |
             gh api "repos/$REPOSITORY/deployments/$id/statuses" --input - >/dev/null ||
-            not_recorded "Deployment $id in $REPOSITORY has no final status: GitHub refused it. docs/releasing.md says how to add it"
+            not_recorded "Deployment $id in $REPOSITORY has no final status: GitHub refused it. docs/desktop/releasing.md in GlikMedia/Shesh says how to add it"
           echo "Recorded $state for $version in $REPOSITORY"
