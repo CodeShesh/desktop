@@ -125,9 +125,11 @@ jobs:
         run: ./scripts/release.ps1 -Mode Publish -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN -Server $env:SHESH_SERVER_URL
 
   # Records each attempt's outcome as a deployment in GlikMedia/Shesh, where
-  # the owner follows every product. The token can write deployment records
-  # there and nothing else, and lives in an environment that only main can use.
-  # A recording failure shows as a warning and never fails the release.
+  # the owner follows every product, under the tag desktop-v<version> so that
+  # GitHub labels it with the version. The token can write deployment records
+  # and the contents of that repository, and lives in an environment that only
+  # main can use. A recording failure shows as a warning and never fails the
+  # release.
   record:
     needs: [build, release]
     if: always() && github.ref == 'refs/heads/main'
@@ -169,12 +171,25 @@ jobs:
           *) state=error description="the run was cancelled or skipped" ;;
           esac
           version=${VERSION:-unknown}
+          ref=main
+          if [[ -n $VERSION ]]; then
+            tag="desktop-v$VERSION"
+            if ! gh api "repos/$REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+              main_sha=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha) ||
+                not_recorded "Not recorded: GitHub did not show the main branch of $REPOSITORY"
+              jq -n --arg ref "refs/tags/$tag" --arg sha "$main_sha" '{ref: $ref, sha: $sha}' |
+                gh api "repos/$REPOSITORY/git/refs" --input - --silent ||
+                gh api "repos/$REPOSITORY/git/ref/tags/$tag" --silent ||
+                not_recorded "Not recorded: GitHub refused the tag $tag in $REPOSITORY"
+            fi
+            ref=$tag
+          fi
           production=false
           [[ $TARGET == prod ]] && production=true
-          id=$(jq -n --arg environment "desktop-$TARGET" --argjson production "$production" \
+          id=$(jq -n --arg ref "$ref" --arg environment "desktop-$TARGET" --argjson production "$production" \
             --arg version "$version" --arg source "$SOURCE" --arg sha "$SOURCE_SHA" \
             --arg run_id "$RUN_ID" --arg attempt "$RUN_ATTEMPT" \
-            '{ref: "main", task: "desktop-release", environment: $environment,
+            '{ref: $ref, task: "desktop-release", environment: $environment,
               production_environment: $production, auto_merge: false, required_contexts: [],
               description: "\($version) from \($source)@\($sha[0:7]), attempt \($attempt)",
               payload: {source: $source, sha: $sha, version: $version, run_id: $run_id, run_attempt: $attempt}}' |
