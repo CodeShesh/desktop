@@ -28,7 +28,7 @@ pwsh -File scripts/tests/updater-signature.tests.ps1
 pwsh -File scripts/tests/release.tests.ps1
 ```
 
-[docs/development.md](docs/development.md) has the full setup, including the browser tests in `tests-js/`.
+`docs/desktop/development.md` in GlikMedia/Shesh has the full setup, including the browser tests in `tests-js/`.
 
 ## Hard rules
 
@@ -49,13 +49,14 @@ Breaking one is a defect.
 - Never name internal hosts, private servers or customers. A server address in a test, an example or a document is `https://shesh.net` or an `example.test` name.
 - A dependency, a GitHub Action or a toolchain version is adopted only after it has been public for at least seven days. Dependabot's `cooldown` enforces this for version updates, but not for security updates, so a security-update pull request merges only when the new version has been public for seven days.
 - Every action in a workflow is pinned to a full commit SHA. A downloaded tool is pinned to a version and checked against its SHA-256.
-- Workflows get `permissions: contents: read` and no secrets, unless the owner decides otherwise for a specific workflow. The Release workflow is that exception: its signing and publishing secrets live in two environments that only the owner can approve. A third environment, `desktop-record`, holds only the token that records each release in GlikMedia/Shesh. See [docs/releasing.md](docs/releasing.md).
+- Workflows get `permissions: contents: read` and no secrets, unless the owner decides otherwise for a specific workflow. The Release workflow is that exception: its signing and publishing secrets live in two environments that only the owner can approve. A third environment, `desktop-record`, holds only the token that records each release in GlikMedia/Shesh. See `docs/desktop/releasing.md` in GlikMedia/Shesh.
+- Documents about this app, such as how to develop, release and sign it, live in `docs/desktop/` of the private repository GlikMedia/Shesh. Add no document here: this repository holds the code, `README.md`, `CHANGELOG.md`, `SECURITY.md`, the licence and the third-party notices.
 - Adding a collaborator to this repository is a security decision for the owner.
 - The owner merges.
 
 ## Things that pair with each other
 
 - `tests-js/site-parsers.js` mirrors the website's import parsers, and `tests-js/run.js` runs them over `tests-js/fixtures/` against `tests-js/expected-site.json`. `src-tauri/src/portable.rs` checks the Rust parsers against the same snapshot. Change both sides together.
-- The updater public key is embedded twice, in `src-tauri/tauri.conf.json` and in `src-tauri/src/selfupdate.rs`. A test fails if they differ. The rotation takes two releases: [docs/signing-key.md](docs/signing-key.md).
+- The updater public key is embedded twice, in `src-tauri/tauri.conf.json` and in `src-tauri/src/selfupdate.rs`. A test fails if they differ. The rotation takes two releases: `docs/desktop/signing-key.md` in GlikMedia/Shesh.
 - `rust-toolchain.toml` names the Rust release that CI and the Release workflow build with. `scripts/install-minisign.ps1` names the minisign release, and `.github/workflows/release.yml` the `tauri-cli` version, which follows the minor version of the `tauri` crate in `src-tauri/Cargo.toml`. Move them deliberately, each after seven days.
 - The brand icons in `ui/assets/brands/` and the list in `ui/brands.js` must match one for one. Every icon is the icon of the same name in the Simple Icons release named in `THIRD_PARTY_NOTICES.md`, with only the theme `<style>` added, and has no explicit `license` in that release's data.

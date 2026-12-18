@@ -28,7 +28,7 @@
     The version pull request renames [Unreleased] to [<version>] - <date> and
     opens a fresh empty [Unreleased] above it. The Release workflow publishes
     the [<version>] section as the release notes and never edits this file.
-    See docs/releasing.md.
+    See docs/desktop/releasing.md in GlikMedia/Shesh.
   This text is what users see in the update dialog, so write it for them.
 
   Everything inside this comment is invisible to the parser.
