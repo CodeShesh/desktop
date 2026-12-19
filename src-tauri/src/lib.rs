@@ -322,6 +322,7 @@ pub fn run() {
             commands::phone_update_pin,
             commands::phone_reveal_pin,
             commands::phone_set_credentials,
+            commands::phone_assign,
             commands::devices_list,
             commands::device_revoke,
             commands::pending_crash_reports,

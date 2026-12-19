@@ -187,7 +187,6 @@ let linkState = {
 };
 let connectAfterCreate = false;
 let connectReturnScreen = "main";
-let reauthBusy = false;
 let syncing = false;
 let syncQueued = false;
 let syncFloorTimer = null;
@@ -505,7 +504,6 @@ async function lockNow() {
   clearTimeout(autoLockTimer);
   vaultUnlocked = false;
   cancelQueuedSync();
-  endReauth();
   connectPoller.stop();
   closeDisconnect();
   closeDevices();
@@ -542,21 +540,8 @@ async function wireTauriEvents() {
   }
 }
 
-let accountStateRun = null;
-let accountStateAgain = false;
-
 function onAccountState() {
-  if (accountStateRun) {
-    accountStateAgain = true;
-    return;
-  }
-  accountStateRun = (async () => {
-    do {
-      accountStateAgain = false;
-      if (vaultUnlocked) await reloadAccountState();
-    } while (accountStateAgain);
-    accountStateRun = null;
-  })();
+  if (vaultUnlocked) reloadAccountState().catch(() => {});
 }
 
 async function reloadAccountState() {
@@ -1512,31 +1497,24 @@ async function applyBulkPhone(phoneId, action) {
   if (!phone || !selectedIds.length) return;
 
   const chosen = credentials.filter((c) => selectedIds.includes(c.id));
-  const serverIds = chosen.filter((c) => c.server_id != null).map((c) => c.server_id);
-  const skipped = chosen.length - serverIds.length;
-  if (serverIds.length === 0) {
+  const synced = chosen.filter((c) => c.server_id != null).map((c) => c.id);
+  const skipped = chosen.length - synced.length;
+  if (synced.length === 0) {
     toast(t("codes.bulk.noneSynced"));
     return;
   }
-  const allServerIds = credentials.filter((c) => c.server_id != null).map((c) => c.server_id);
-
-  let csv;
-  if (action === "add") {
-    if (phone.ids === null) {
-      toast(t("codes.bulk.phoneNoChange"));
-      return;
-    }
-    const next = [...phone.ids];
-    serverIds.forEach((id) => { if (!next.includes(id)) next.push(id); });
-    csv = next.join(",");
-  } else {
-    const base = phone.ids === null ? allServerIds : phone.ids;
-    csv = base.filter((id) => !serverIds.includes(id)).join(",");
+  if (action === "add" && phone.ids === null) {
+    toast(t("codes.bulk.phoneNoChange"));
+    return;
   }
 
   try {
-    await invoke("phone_set_credentials", { id: phone.id, csv });
-    phone.ids = parseCredentialIds(csv);
+    const updated = await invoke("phone_assign", {
+      id: phone.id,
+      add: action === "add" ? synced : [],
+      remove: action === "add" ? [] : synced,
+    });
+    phone.ids = parseCredentialIds(updated.totp_credential_ids);
     requestSync();
     toast(skipped > 0 ? tCount("codes.bulk.phoneDoneSkipped", skipped) : t("codes.bulk.phoneDone"));
     exitSelectMode();
@@ -2364,32 +2342,29 @@ async function applyPhoneAssociations(localId, changed) {
   if (!linkState.linked) return;
   if (changed.length === 0) return;
 
-  let serverId = credentialServerId(localId);
-  if (serverId == null) {
+  if (credentialServerId(localId) == null) {
     try {
       await invoke("sync_now", { force: true });
       await loadData();
     } catch (err) {
       if (isUnlinkedError(err)) return;
     }
-    serverId = credentialServerId(localId);
-  }
-  if (serverId == null) {
-    toast(t("credential.phonesNeedSync"));
-    return;
   }
 
   let applied = 0;
   for (const { phone, checked } of changed) {
-    const ids = phone.ids.filter((x) => x !== serverId);
-    if (checked) ids.push(serverId);
     try {
-      await invoke("phone_set_credentials", { id: phone.id, csv: ids.join(",") });
-      phone.ids = ids;
+      const updated = await invoke("phone_assign", {
+        id: phone.id,
+        add: checked ? [localId] : [],
+        remove: checked ? [] : [localId],
+      });
+      phone.ids = parseCredentialIds(updated.totp_credential_ids);
       applied++;
     } catch (err) {
       if (isUnlinkedError(err)) return;
       toast(te(String(err)));
+      if (String(err) === "credential_not_synced") break;
     }
   }
   if (applied > 0) requestSync();
@@ -2689,11 +2664,7 @@ function renderSyncChip() {
   chip.classList.remove("hidden");
 
   let state, text, title, timeText;
-  if (reauthBusy) {
-    state = "syncing";
-    text = t("sync.reauthWaiting");
-    title = t("sync.reauthWaitingHint");
-  } else if (syncing) {
+  if (syncing) {
     state = "syncing";
     text = t("sync.syncing");
     title = t("sync.syncing");
@@ -2760,7 +2731,6 @@ async function handleAccountUnlinked() {
   const modal = $("unlinked-modal");
   if (!modal.classList.contains("hidden")) return;
   cancelQueuedSync();
-  endReauth();
   closeContextMenu();
   try {
     await refreshLinkStatus();
@@ -2906,11 +2876,11 @@ function showConnectWaiting(waiting) {
   $("connect-waiting").classList.toggle("hidden", !waiting);
 }
 
-async function readPendingLink() {
+async function linkStillPending() {
   try {
-    return await invoke("pending_link");
+    return !!(await invoke("pending_link"));
   } catch (e) {
-    return null;
+    return true;
   }
 }
 
@@ -2926,31 +2896,40 @@ function leaveConnect() {
   showScreen(connectReturnScreen);
 }
 
-async function startConnect() {
+async function beginLink(serverUrl) {
   hideError("connect-error");
   const btn = $("connect-start");
   setLoading(btn, true);
+  $("connect-back").disabled = true;
   try {
-    await invoke("link_start", { serverUrl: connectServerValue() || null });
+    await invoke("link_start", { serverUrl });
     showConnectWaiting(true);
     connectPoller.start();
   } catch (err) {
     await showConnectFailure(err);
   } finally {
     setLoading(btn, false);
+    $("connect-back").disabled = false;
   }
 }
 
+function startConnect() {
+  return beginLink(connectServerValue() || null);
+}
+
+function startReauth() {
+  openConnect("main");
+  return beginLink(linkState.server_url || null);
+}
+
 async function showConnectFailure(err) {
-  if (await readPendingLink()) {
+  if (await linkStillPending()) {
     showConnectWaiting(true);
     showError("connect-waiting-error", te(String(err)));
     connectPoller.start();
     return;
   }
-  connectPoller.stop();
-  showConnectWaiting(false);
-  showError("connect-error", te(String(err)));
+  onConnectFailed(err);
 }
 
 async function reopenConnectPage() {
@@ -2971,7 +2950,7 @@ async function cancelConnect() {
     await invoke("link_cancel");
     nothingPending = true;
   } catch (err) {
-    nothingPending = !(await readPendingLink());
+    nothingPending = !(await linkStillPending());
     if (!nothingPending) showError("connect-waiting-error", te(String(err)));
   } finally {
     setLoading(btn, false);
@@ -3003,7 +2982,7 @@ function createLinkPoller(onConnected, onFailed) {
         await onConnected(res);
         return;
       }
-      if (failure !== null && !(await readPendingLink())) {
+      if (failure !== null && !(await linkStillPending())) {
         if (mine !== run) return;
         stop();
         onFailed(failure);
@@ -3020,7 +2999,13 @@ function createLinkPoller(onConnected, onFailed) {
 const connectPoller = createLinkPoller(onConnectApproved, onConnectFailed);
 
 function onConnectFailed(err) {
+  connectPoller.stop();
   showConnectWaiting(false);
+  if (String(err) === "link_account_unknown") {
+    leaveConnect();
+    offerRelinkByDisconnect();
+    return;
+  }
   showError("connect-error", te(String(err)));
 }
 
@@ -3043,63 +3028,6 @@ async function onConnectApproved(res) {
   showScreen("main");
 }
 
-const reauthPoller = createLinkPoller(onReauthApproved, onReauthFailed);
-
-function endReauth() {
-  reauthBusy = false;
-  reauthPoller.stop();
-  renderSyncChip();
-}
-
-function resumeReauth() {
-  reauthBusy = true;
-  renderSyncChip();
-  reauthPoller.start();
-}
-
-async function reauthFailed(err, quietWhilePending) {
-  if (await readPendingLink()) {
-    if (!quietWhilePending) toast(te(String(err)));
-    resumeReauth();
-    return;
-  }
-  endReauth();
-  await refreshLinkStatus();
-  if (String(err) === "link_account_unknown") offerRelinkByDisconnect();
-  else toast(te(String(err)));
-}
-
-async function startReauth() {
-  if (reauthBusy) return;
-  reauthBusy = true;
-  renderSyncChip();
-  try {
-    await invoke("link_start", { serverUrl: linkState.server_url || null });
-  } catch (err) {
-    await reauthFailed(err);
-    return;
-  }
-  toast(t("sync.reauthStarted"));
-  reauthPoller.start();
-}
-
-function onReauthFailed(err) {
-  reauthFailed(err, true);
-}
-
-async function onReauthApproved() {
-  try {
-    await invoke("link_finalize");
-  } catch (err) {
-    await reauthFailed(err, true);
-    return;
-  }
-  endReauth();
-  await refreshLinkStatus();
-  await triggerSync(false);
-  toast(t("sync.reauthDone"));
-}
-
 function offerRelinkByDisconnect() {
   if (orgPolicy.managed && orgPolicy.require_account_link) {
     openAlert(t("sync.relinkUnknownAskAdmin"));
@@ -3112,14 +3040,12 @@ function offerRelinkByDisconnect() {
 }
 
 async function resumePendingLink() {
-  if (!(await readPendingLink())) return;
-  if (linkState.linked) {
-    resumeReauth();
-    return;
-  }
+  const pending = await invoke("pending_link").catch(() => null);
+  if (!pending) return false;
   openConnect("main");
   showConnectWaiting(true);
   connectPoller.start();
+  return true;
 }
 
 let currentPhones = [];
@@ -3707,6 +3633,7 @@ function closeDisconnect() {
   disconnectSession += 1;
   disconnectPreview = null;
   setLoading($("disconnect-confirm"), false);
+  $("disconnect-cancel").disabled = false;
   $("disconnect-modal").classList.add("hidden");
 }
 
@@ -3751,6 +3678,7 @@ async function confirmDisconnect() {
   if (!disconnectPreview) return;
   const session = disconnectSession;
   setLoading($("disconnect-confirm"), true);
+  $("disconnect-cancel").disabled = true;
   let outcome = null;
   let failure = null;
   try {
@@ -3760,6 +3688,7 @@ async function confirmDisconnect() {
   }
   if (session !== disconnectSession) return;
   setLoading($("disconnect-confirm"), false);
+  $("disconnect-cancel").disabled = false;
   cancelQueuedSync();
   await reloadAccountState();
   if (session !== disconnectSession) return;
@@ -4999,8 +4928,8 @@ async function afterUnlock() {
   showScreen("main");
   resetAutoLock();
   await refreshLinkStatus();
-  await resumePendingLink();
-  if (linkState.linked && !reauthBusy) {
+  const pending = await resumePendingLink();
+  if (linkState.linked && !pending) {
     triggerSync(true);
   }
 }
@@ -5370,9 +5299,7 @@ function wire() {
   $("devices-retry").addEventListener("click", loadDevices);
 
   $("analytics-toggle").addEventListener("change", (e) => saveAnalyticsChoice(e.target.checked));
-  $("analytics-save-retry").addEventListener("click", () =>
-    saveAnalyticsChoice($("analytics-toggle").checked)
-  );
+  $("analytics-save-retry").addEventListener("click", () => saveAnalyticsChoice(analyticsWanted));
   $("crash-toggle").addEventListener("change", (e) => {
     window.CrashReporter && window.CrashReporter.setEnabled(e.target.checked);
   });
@@ -5383,7 +5310,10 @@ function wire() {
   wireGlobalKeys();
 }
 
+let analyticsWanted = true;
+
 async function saveAnalyticsChoice(wanted) {
+  analyticsWanted = wanted;
   const toggle = $("analytics-toggle");
   const note = $("analytics-save-error");
   toggle.disabled = true;
@@ -5391,7 +5321,7 @@ async function saveAnalyticsChoice(wanted) {
   try {
     toggle.checked = await window.Analytics.setEnabled(wanted);
   } catch (e) {
-    toggle.checked = window.Analytics.isEnabled();
+    toggle.checked = await window.Analytics.refresh().catch(() => toggle.checked);
     note.classList.remove("hidden");
   } finally {
     toggle.disabled = false;
@@ -5443,6 +5373,7 @@ function wireGlobalKeys() {
       const openModals = document.querySelectorAll(".modal-overlay:not(.hidden)");
       const openModal = openModals[openModals.length - 1];
       if (openModal) {
+        if (openModal.id === "disconnect-modal" && $("disconnect-cancel").disabled) return;
         if (openModal.id === "folders-modal") closeFoldersModal();
         else openModal.classList.add("hidden");
         confirmCb = null;

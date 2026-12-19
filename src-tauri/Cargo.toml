@@ -41,7 +41,7 @@ tauri-app = [
 # The shared engine of the Code Shesh apps: vault, one-time codes, import and
 # export, signed organization policy, account sync and usage analytics. Pinned
 # to a reviewed commit; moving the pin is a deliberate change.
-shesh-core = { git = "https://github.com/CodeShesh/core", rev = "717748e71f066d7181e9124be602cd36ea8a0701" }
+shesh-core = { git = "https://github.com/CodeShesh/core", rev = "59d140f3ef44f0b4a65c808bee5b80c2a8d76ecc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 data-encoding = "2"

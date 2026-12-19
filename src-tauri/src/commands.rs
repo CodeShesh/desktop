@@ -441,6 +441,19 @@ pub async fn phone_set_credentials(
 }
 
 #[tauri::command]
+pub async fn phone_assign(
+    app: AppHandle,
+    id: String,
+    add: Vec<String>,
+    remove: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    account_call(app, move |s| {
+        json_answer(s.core.phone_assign(&s.http, id, add, remove))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn devices_list(app: AppHandle) -> Result<Vec<DeviceDto>, String> {
     account_call(app, |s| s.core.devices_list(&s.http)).await
 }

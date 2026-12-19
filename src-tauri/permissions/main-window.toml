@@ -70,6 +70,7 @@ commands.allow = [
   "phone_update_pin",
   "phone_reveal_pin",
   "phone_set_credentials",
+  "phone_assign",
   # Crash reporting, analytics + app info
   "pending_crash_reports",
   "submit_crash_report",
