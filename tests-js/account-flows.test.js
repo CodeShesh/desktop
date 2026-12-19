@@ -372,7 +372,7 @@ async function run() {
     wallDisconnect
   );
 
-  const failedSave = await page.evaluate(async (required) => {
+  const failedSave = await page.evaluate(async (required, noUpdate) => {
     window.__answers.policy_status = required;
     window.__answers.link_status = { linked: true, server_url: "https://account.example.test" };
     window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: true, server_url: "https://account.example.test" } });
@@ -382,17 +382,19 @@ async function run() {
     await new Promise((r) => setTimeout(r, 50));
     window.__refusals.disconnect = () => "io_error";
     window.__answers.link_status = { linked: false };
+    window.__answers.policy_status = noUpdate;
     await confirmDisconnect();
     delete window.__refusals.disconnect;
     const out = {
+      wall: policyWallOpen(),
       screen: currentScreen,
       error: !document.getElementById("disconnect-error").classList.contains("hidden"),
     };
     closeDisconnect();
     return out;
-  }, UPDATE_REQUIRED);
+  }, UPDATE_REQUIRED, NO_UPDATE);
   check(
-    failedSave.screen === "main" && failedSave.error,
+    !failedSave.wall && failedSave.screen === "main" && failedSave.error,
     "a disconnect that fails to save after unlinking leaves the app on the main screen with the error",
     failedSave
   );
