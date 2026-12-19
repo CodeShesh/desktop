@@ -643,7 +643,7 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("focus", () => {
   maybeBackgroundSync("focus");
-  window.Analytics && window.Analytics.flush();
+  if (vaultUnlocked && window.Analytics) window.Analytics.flush();
 });
 
 async function loadData() {
@@ -4991,6 +4991,7 @@ async function doUnlock(e) {
 async function afterUnlock() {
   vaultUnlocked = true;
   limitNoticeShown = false;
+  sendAnalyticsAfterUnlock();
   await loadAutoLock();
   await refreshOrgPolicy();
   if (policyWallOpen()) return;
@@ -5473,15 +5474,22 @@ function wireGlobalKeys() {
   });
 }
 
+let analyticsStarted = Promise.resolve(false);
+
 async function startAnalytics() {
-  if (!window.Analytics) return;
+  if (!window.Analytics) return false;
   try {
     await window.Analytics.carryOver();
   } catch (e) {
-    return;
+    return false;
   }
-  await refreshServerConfig();
   window.Analytics.track("app_opened");
+  return true;
+}
+
+async function sendAnalyticsAfterUnlock() {
+  if (!(await analyticsStarted)) return;
+  await refreshServerConfig();
   await window.Analytics.flush();
 }
 
@@ -5516,7 +5524,7 @@ async function init() {
   updateTray();
 
   resolveInstallId().catch(() => {});
-  startAnalytics();
+  analyticsStarted = startAnalytics();
   window.CrashReporter && window.CrashReporter.uploadPending();
   invoke("app_runtime_info").then((info) => {
     if (info && info.app_version) {

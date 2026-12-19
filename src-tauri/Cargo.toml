@@ -134,6 +134,14 @@ tauri-build = { version = "2", optional = true , features = [] }
 minisign = "=0.10.0"
 tempfile = "3"
 
+# The vault's Argon2id is meant to be expensive, and an unoptimized Argon2id
+# takes seconds per derivation, so the tests that open a vault raise only the
+# KDF's own crates. The crate under test keeps the usual dev settings.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
 # Optimize the shipped binary: smaller size, single codegen unit. Unwinding,
 # not abort: a panic in a command that runs off the main thread fails that
 # command instead of ending the app, as the core's host contract requires.

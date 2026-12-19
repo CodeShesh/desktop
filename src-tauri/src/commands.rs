@@ -494,6 +494,7 @@ impl AnalyticsGate {
 
     fn flush(&self, core: &Core, http: &dyn Http) -> Result<(), CoreError> {
         self.require_carry_over(SKIPPED_ERR)?;
+        require_unlocked(core, SKIPPED_ERR)?;
         core.analytics_flush(http)
     }
 
@@ -505,7 +506,16 @@ impl AnalyticsGate {
 
     fn fetch_config(&self, core: &Core, http: &dyn Http) -> Result<ConfigDto, CoreError> {
         self.require_carry_over(CONFIG_SKIPPED_ERR)?;
+        require_unlocked(core, CONFIG_SKIPPED_ERR)?;
         core.fetch_config(http)
+    }
+}
+
+fn require_unlocked(core: &Core, refused: &str) -> Result<(), CoreError> {
+    if core.vault_status()?.unlocked {
+        Ok(())
+    } else {
+        Err(refused.into())
     }
 }
 
@@ -909,13 +919,14 @@ impl UpdateCheckDto {
 }
 
 fn update_endpoint(
-    state: &AppState,
+    core: &Core,
+    portable: bool,
     channel: crate::updater::UpdateChannel,
     lang: &str,
     install_id: Option<String>,
     os: Option<String>,
 ) -> (String, String) {
-    let base = state.core.update_base();
+    let base = core.update_base();
     let install_id = install_id.unwrap_or_default();
     let os = match os {
         Some(s) if !s.trim().is_empty() => s,
@@ -924,7 +935,7 @@ fn update_endpoint(
     let url = crate::updater::build_update_url(
         &base,
         env!("CARGO_PKG_VERSION"),
-        state.portable,
+        portable,
         channel,
         "x64",
         lang,
@@ -952,7 +963,8 @@ pub async fn check_for_update(
 
     let channel = crate::updater::UpdateChannel::parse(channel.as_deref().unwrap_or("stable"));
     let (from_server, url) = update_endpoint(
-        &state,
+        &state.core,
+        state.portable,
         channel,
         lang.as_deref().unwrap_or("he"),
         install_id,
@@ -1109,7 +1121,8 @@ pub async fn install_update(
 
     let channel = crate::updater::UpdateChannel::parse(channel.as_deref().unwrap_or("stable"));
     let (_base, url) = update_endpoint(
-        &state,
+        &state.core,
+        state.portable,
         channel,
         lang.as_deref().unwrap_or("he"),
         install_id,
@@ -1966,7 +1979,12 @@ mod analytics_gate_tests {
         (core, gate)
     }
 
+    fn unlock(core: &Core) {
+        core.vault_create(uuid::Uuid::new_v4().to_string()).unwrap();
+    }
+
     fn open_app(core: &Core, gate: &AnalyticsGate, http: &RecordingHttp) {
+        unlock(core);
         gate.fetch_config(core, http).unwrap();
         gate.track(core, "app_opened".into(), HashMap::new(), "main".into())
             .unwrap();
@@ -1996,6 +2014,60 @@ mod analytics_gate_tests {
         );
         assert!(http.sent.lock().unwrap().is_empty());
         assert!(!tmp.path().join("analytics.json").exists());
+    }
+
+    #[test]
+    fn nothing_is_fetched_or_sent_before_the_vault_is_unlocked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        {
+            let (core, gate) = start(tmp.path());
+            assert!(gate.carry_over(&core, Some("1")).unwrap());
+            core.vault_create(password.clone()).unwrap();
+            gate.fetch_config(&core, &RecordingHttp::new()).unwrap();
+        }
+
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
+        assert!(gate.carry_over(&core, Some("1")).unwrap());
+        gate.track(&core, "app_opened".into(), HashMap::new(), "main".into())
+            .unwrap();
+
+        assert_eq!(
+            gate.fetch_config(&core, &http).unwrap_err().code(),
+            CONFIG_SKIPPED_ERR
+        );
+        assert_eq!(gate.flush(&core, &http).unwrap_err().code(), SKIPPED_ERR);
+        assert!(http.sent.lock().unwrap().is_empty());
+
+        core.vault_unlock(password).unwrap();
+        gate.fetch_config(&core, &http).unwrap();
+        gate.flush(&core, &http).unwrap();
+        assert_eq!(http.sent_to(UMAMI).len(), 1);
+    }
+
+    #[test]
+    fn a_locked_app_still_checks_for_updates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
+        assert!(gate.carry_over(&core, Some("1")).unwrap());
+        assert_eq!(
+            gate.fetch_config(&core, &http).unwrap_err().code(),
+            CONFIG_SKIPPED_ERR
+        );
+
+        let (base, url) = update_endpoint(
+            &core,
+            false,
+            crate::updater::UpdateChannel::Stable,
+            "en",
+            Some("install-1".into()),
+            Some("os".into()),
+        );
+
+        assert_eq!(base, DEFAULT_SERVER_URL);
+        assert!(url.starts_with(&format!("{DEFAULT_SERVER_URL}/api/v1/desktop/update?")));
     }
 
     #[test]
