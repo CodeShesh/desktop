@@ -5,6 +5,7 @@
 # capability grants it to the window that invoked it. Keep this list in step
 # with the `invoke("...")` calls in ui/app.js, ui/crash.js and ui/analytics.js:
 # a command that is registered in lib.rs but missing here is rejected at runtime.
+# src-tauri/tests/command_permissions.rs checks both directions.
 #
 # Deliberately NOT granted to this window: auto_type, autotype_target and
 # palette_hide (quick-palette only, see palette-window.toml).
@@ -41,6 +42,7 @@ commands.allow = [
   "import_parse_text",
   "otpauth_link_fields",
   "import_parse_file",
+  "import_parse_encrypted_file",
   # Clipboard (native, never navigator.clipboard)
   "clipboard_read_text",
   "clipboard_write_text",
@@ -51,11 +53,17 @@ commands.allow = [
   "qr_scan_screens",
   # Account link + sync
   "link_start",
+  "link_open",
+  "pending_link",
+  "link_cancel",
   "link_poll",
   "link_status",
   "link_finalize",
-  "link_disconnect",
+  "disconnect_preview",
+  "disconnect",
   "sync_now",
+  "devices_list",
+  "device_revoke",
   # Account tab (phones + profile)
   "phones_list",
   "account_info",
@@ -66,7 +74,11 @@ commands.allow = [
   "pending_crash_reports",
   "submit_crash_report",
   "discard_crash_report",
-  "submit_analytics_event",
+  "analytics_carry_over",
+  "analytics_track",
+  "analytics_flush",
+  "analytics_set_enabled",
+  "analytics_enabled",
   "app_runtime_info",
   "os_locale",
   "install_id",
