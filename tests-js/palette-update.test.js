@@ -122,13 +122,28 @@ async function run() {
   const back = await view();
   check(back.rows === 1 && back.digits === "123 456" && back.message === null, "the codes come back once the update is no longer required", back);
 
+  const hidden = await page.evaluate(() => {
+    hidePalette();
+    const digits = document.querySelector(".pal-row [data-code]");
+    return { cached: Object.keys(codeMap).length, digits: digits ? digits.textContent : null };
+  });
+  check(hidden.cached === 0 && hidden.digits !== "123 456", "hiding the window clears its codes", hidden);
+
   await page.evaluate(async () => {
+    await pollCodes();
+  });
+  const opening = await page.evaluate(async () => {
     let refuse;
     window.__hold.codes_now = new Promise((_, reject) => { refuse = reject; });
     window.__refuseHeld = refuse;
-    await onPaletteOpen();
+    const opened = onPaletteOpen();
+    const digits = document.querySelector(".pal-row [data-code]");
+    const first = { cached: Object.keys(codeMap).length, digits: digits ? digits.textContent : null };
+    await opened;
     stopPolling();
+    return first;
   });
+  check(opening.cached === 0 && opening.digits !== "123 456", "a window that opens shows no code from before at once", opening);
   const reopened = await view();
   check(reopened.cached === 0 && reopened.digits !== "123 456", "a reopened window shows no code from before it was hidden", reopened);
 

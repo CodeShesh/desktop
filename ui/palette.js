@@ -328,7 +328,13 @@ async function runAutoType(copy) {
   });
 }
 
+function forgetCodes() {
+  codeMap = {};
+  renderResults();
+}
+
 function hidePalette() {
+  forgetCodes();
   invoke("palette_hide").catch(() => {});
 }
 
@@ -405,6 +411,7 @@ async function wireOpenEvent() {
 }
 
 async function onPaletteOpen() {
+  forgetCodes();
   window.Analytics && window.Analytics.track("hotkey_used");
   applySavedTheme();
   applyLang();
@@ -414,7 +421,6 @@ async function onPaletteOpen() {
   $("pal-search").value = "";
   syncClearBtn();
   selected = 0;
-  codeMap = {};
   await refreshTarget();
   await refreshStatus();
   renderResults();

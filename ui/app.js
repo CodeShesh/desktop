@@ -454,8 +454,10 @@ function policyWallOpen() {
 async function updateFromPolicyWall() {
   hideError("policy-update-error");
   $("policy-update-progress").classList.remove("hidden");
+  setUpdateButtonsBusy(true);
   const info = await runUpdateCheck("manual");
   if (!info || !info.available) {
+    setUpdateButtonsBusy(false);
     $("policy-update-progress").classList.add("hidden");
     showError("policy-update-error", t("policy.updateNotAvailable"));
     return;
@@ -3686,11 +3688,11 @@ async function confirmDisconnect() {
     failure = err;
   }
   if (session !== disconnectSession) return;
-  setLoading($("disconnect-confirm"), false);
-  $("disconnect-cancel").disabled = false;
   cancelQueuedSync();
   await reloadAccountState();
   if (session !== disconnectSession) return;
+  setLoading($("disconnect-confirm"), false);
+  $("disconnect-cancel").disabled = false;
   if (failure !== null) {
     showError("disconnect-error", te(String(failure)));
     return;
@@ -5377,7 +5379,6 @@ function wireGlobalKeys() {
       const openModals = document.querySelectorAll(".modal-overlay:not(.hidden)");
       const openModal = openModals[openModals.length - 1];
       if (openModal) {
-        if (openModal.id === "disconnect-modal" && $("disconnect-cancel").disabled) return;
         if (openModal.id === "folders-modal") closeFoldersModal();
         else openModal.classList.add("hidden");
         confirmCb = null;

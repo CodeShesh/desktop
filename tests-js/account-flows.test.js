@@ -332,13 +332,34 @@ async function run() {
   check(wall.confirmOpen && wall.confirmAbove, "the update wall's disconnect opens the confirmation above it", wall);
   check(wall.escapeClosed && wall.searchKept, "escape closes the disconnect confirmation and leaves the wall", wall);
 
+  const wallCheck = await page.evaluate(async () => {
+    const button = document.getElementById("policy-update-disconnect");
+    let answer;
+    window.__hold.check_for_update = new Promise((r) => { answer = r; });
+    const checking = updateFromPolicyWall();
+    await new Promise((r) => setTimeout(r, 50));
+    const during = button.disabled;
+    answer({ available: false });
+    await checking;
+    delete window.__hold.check_for_update;
+    return { during, after: button.disabled };
+  });
+  check(wallCheck.during && !wallCheck.after, "the update wall's disconnect waits while an update check runs", wallCheck);
+
   const wallDisconnect = await page.evaluate(async (noUpdate) => {
     document.getElementById("policy-update-disconnect").click();
     await new Promise((r) => setTimeout(r, 50));
     window.__answers.disconnect = { outcome: "disconnected", server_unreachable: false };
     window.__answers.link_status = { linked: false };
+    let answerPolicy;
+    window.__hold.policy_status = new Promise((r) => { answerPolicy = r; });
+    const confirming = confirmDisconnect();
+    await new Promise((r) => setTimeout(r, 50));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    delete window.__hold.policy_status;
     window.__answers.policy_status = noUpdate;
-    await confirmDisconnect();
+    answerPolicy(noUpdate);
+    await confirming;
     return {
       wall: policyWallOpen(),
       confirmOpen: !document.getElementById("disconnect-modal").classList.contains("hidden"),
@@ -347,7 +368,7 @@ async function run() {
   }, NO_UPDATE);
   check(
     !wallDisconnect.wall && !wallDisconnect.confirmOpen && wallDisconnect.screen === "main",
-    "a disconnect from the update wall closes it and lands on the main screen",
+    "a disconnect from the update wall closes it and lands on the main screen, even after an escape while it finishes",
     wallDisconnect
   );
 
@@ -376,7 +397,8 @@ async function run() {
     });
     showScreen("main");
     renderCodes();
-    const before = !document.getElementById("codes-list").classList.contains("hidden");
+    codeMap = { [localId]: { id: localId, code: "123456", seconds_remaining: 20, period: 30 } };
+    const before = !document.getElementById("codes-list").classList.contains("hidden") && Object.keys(codeMap).length === 1;
     window.__answers.policy_status = required;
     window.__refusals.codes_now = () => "app_update_required";
     await pollCodes();
