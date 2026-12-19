@@ -1,15 +1,16 @@
 # gitleaks reads this file from the repository root. It keeps the default
 # rules and allowlists only test material that is shaped like a secret on
-# purpose: fixed compatibility vectors that prove files written by other
+# purpose: fixed compatibility vectors that proved files written by other
 # programs and older builds still load. None of them protects anything real.
+# The vectors moved to the shared core with its parsers and vault, but the
+# scan reads the whole history, and earlier commits still hold them.
 # A path entry names one exact file; never add a folder.
 
 [extend]
 useDefault = true
 
 # Key vectors captured from older builds and encrypted Aegis exports written
-# with the fixture password. Changing them would remove the compatibility
-# coverage they exist for.
+# with the fixture password, as earlier commits hold them.
 [[allowlists]]
 description = "Fixed key vectors and encrypted import fixtures"
 paths = [
@@ -19,8 +20,8 @@ paths = [
   '''^tests-js/fixtures/aegis-encrypted-site\.json$''',
 ]
 
-# The TOTP seeds of the import fixtures, wherever tests repeat them. Only these
-# exact values are allowed. They decode to "hello worl", "1234567890",
+# The TOTP seeds of the import fixtures, wherever earlier commits repeat them.
+# Only these exact values are allowed. They decode to "hello worl", "1234567890",
 # "TestSecret" and "test123456".
 [[allowlists]]
 description = "Fixture TOTP seeds"

@@ -185,9 +185,8 @@ let linkState = {
   offline: false,
   next_retry_at: 0,
 };
-let pendingAccountLink = false;
-let connectFromSettings = false;
-let connectReturnScreen = "firstrun";
+let connectAfterCreate = false;
+let connectReturnScreen = "main";
 let reauthBusy = false;
 let syncing = false;
 let syncQueued = false;
@@ -196,7 +195,6 @@ let vaultUnlocked = false;
 let lastSyncAt = 0;
 let limitNoticeShown = false;
 const CONNECT_POLL_MS = 3000;
-const CONNECT_POLL_MAX_MS = 10 * 60 * 1000;
 const SYNC_MUTATION_FLOOR_MS = 2000;
 const SYNC_PERIOD_MS = 5 * 60 * 1000;
 const SYNC_MIN_GAP_MS = 30 * 1000;
@@ -275,8 +273,8 @@ function showError(id, code) {
 let INSTALL_ID = "";
 
 async function resolveInstallId() {
-  INSTALL_ID = await invoke("install_id");
-  window.CS_INSTALL_ID = INSTALL_ID;
+  if (!INSTALL_ID) INSTALL_ID = await invoke("install_id");
+  return INSTALL_ID;
 }
 
 function installId() {
@@ -331,7 +329,7 @@ function applyOrgPolicy() {
 function renderServerCheckWall() {
   const wall = $("server-check-wall");
   if (!wall) return;
-  const locked = !!orgPolicy.managed && !!orgPolicy.codes_locked;
+  const locked = !!orgPolicy.codes_locked;
   wall.classList.toggle("hidden", !locked);
   const fab = $("fab-add");
   if (fab) fab.classList.toggle("hidden", locked);
@@ -356,7 +354,10 @@ function renderServerCheckWall() {
         : "serverCheck.body";
     desc.textContent = t(key, { org });
   }
-  if (kept) kept.textContent = t("serverCheck.nothingDeleted");
+  if (kept) {
+    kept.textContent = t("serverCheck.codesReturn");
+    kept.classList.toggle("hidden", denied);
+  }
   if (last) {
     last.textContent = orgPolicy.last_server_check
       ? t("serverCheck.lastCheck", {
@@ -505,6 +506,9 @@ async function lockNow() {
   vaultUnlocked = false;
   cancelQueuedSync();
   endReauth();
+  connectPoller.stop();
+  closeDisconnect();
+  closeDevices();
   window.Analytics && window.Analytics.track("app_locked");
   try {
     await invoke("vault_lock");
@@ -529,12 +533,39 @@ async function wireTauriEvents() {
     await ev.listen("tray-action", (e) => handleTrayAction(e.payload));
     await ev.listen("update-progress", (e) => renderUpdateProgress(e.payload));
     await ev.listen("account-unlinked", () => handleAccountUnlinked());
+    await ev.listen("account-state", () => onAccountState());
     await ev.listen("background-tick", () => onBackgroundTick());
     await ev.listen("vault-locked", () => {
       if (vaultUnlocked) lockNow();
     });
   } catch (e) {
   }
+}
+
+let accountStateRun = null;
+let accountStateAgain = false;
+
+function onAccountState() {
+  if (accountStateRun) {
+    accountStateAgain = true;
+    return;
+  }
+  accountStateRun = (async () => {
+    do {
+      accountStateAgain = false;
+      if (vaultUnlocked) await reloadAccountState();
+    } while (accountStateAgain);
+    accountStateRun = null;
+  })();
+}
+
+async function reloadAccountState() {
+  await refreshOrgPolicy();
+  try {
+    await loadData();
+  } catch (e) {
+  }
+  if (currentScreen === "settings") renderAccountSettings();
 }
 
 function handleTrayAction(action) {
@@ -610,7 +641,10 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-window.addEventListener("focus", () => maybeBackgroundSync("focus"));
+window.addEventListener("focus", () => {
+  maybeBackgroundSync("focus");
+  window.Analytics && window.Analytics.flush();
+});
 
 async function loadData() {
   const data = await invoke("list_data");
@@ -626,6 +660,7 @@ async function loadData() {
   renderCodes();
   if (foldersModalOpen() && renamingFolderId === null) renderFoldersManage();
   if (currentScreen === "edit") renderFolderChips();
+  await refreshLinkStatus();
 }
 
 function folderName(id) {
@@ -884,6 +919,44 @@ function orgBadgeHtml(c) {
   );
 }
 
+const REJECTED_GLYPH =
+  '<svg viewBox="0 0 24 24" class="ic" aria-hidden="true">' +
+  '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' +
+  '<path d="M12 9v4M12 17h.01"/></svg>';
+
+function rejectedReasons(c) {
+  return (c.rejected || []).map((r) =>
+    t("credential.rejectedGroup." + r.group, { reason: te(r.code) })
+  );
+}
+
+function rejectedBadgeHtml(c) {
+  if (!c.rejected || c.rejected.length === 0) return "";
+  return (
+    '<div class="code-rejected" title="' +
+    escapeAttr(rejectedReasons(c).join("\n")) +
+    '">' +
+    REJECTED_GLYPH +
+    "<span>" +
+    escapeHtml(t("credential.rejectedBadge")) +
+    "</span></div>"
+  );
+}
+
+function renderRejectedNotice(c) {
+  const notice = $("edit-rejected-notice");
+  if (!notice) return;
+  const reasons = c ? rejectedReasons(c) : [];
+  notice.classList.toggle("hidden", reasons.length === 0);
+  const list = $("edit-rejected-list");
+  list.innerHTML = "";
+  reasons.forEach((text) => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    list.appendChild(li);
+  });
+}
+
 function renderOrgCollectionHint() {
   const el = $("org-collection-hint");
   if (!el) return;
@@ -956,7 +1029,7 @@ function renderCodes() {
       '<div class="' + logoClass + '">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
       '<div class="code-info"><div class="code-label">' +
       escapeHtml(c.label) +
-      "</div>" + acct + orgBadgeHtml(c) + "</div>" +
+      "</div>" + acct + orgBadgeHtml(c) + rejectedBadgeHtml(c) + "</div>" +
       '<div class="code-value">' +
       '<div class="code-value-row">' +
       '<span class="code-digits" data-code>------</span>' +
@@ -1768,6 +1841,7 @@ function openAddForm() {
   $("edit-reveal").classList.add("hidden");
   $("f-secret").closest(".input-group").classList.remove("hidden");
   applySharedEditMode(null);
+  renderRejectedNotice(null);
   hideError("edit-error");
   resetFormPickers();
   renderFolderChips();
@@ -1809,6 +1883,7 @@ function openEdit(id, opts) {
   $("edit-delete").classList.toggle("hidden", !!c.is_shared);
   $("edit-reveal").classList.remove("hidden");
   applySharedEditMode(c);
+  renderRejectedNotice(c);
   hideError("edit-error");
   resetFormPickers();
   renderFolderChips();
@@ -2442,13 +2517,13 @@ async function doReveal() {
 }
 
 let confirmCb = null;
-function openConfirm(text, cb) {
+function openConfirm(text, cb, opts) {
   $("confirm-text").textContent = text;
   confirmCb = cb;
   $("confirm-no").classList.remove("hidden");
   const yes = $("confirm-yes");
-  yes.className = "btn-danger";
-  yes.textContent = t("common.delete");
+  yes.className = opts && opts.primary ? "btn-primary" : "btn-danger";
+  yes.textContent = (opts && opts.label) || t("common.delete");
   $("confirm-modal").classList.remove("hidden");
 }
 
@@ -2466,12 +2541,14 @@ function codeQuota() {
   if (!linkState.linked) return null;
   const max = linkState.plan_max_credentials;
   if (max === null || max === undefined) return null;
-  const used = credentials.length;
+  const used = linkState.credentials_used ?? credentials.length;
+  const room = linkState.credential_room;
+  const remaining = room === null || room === undefined ? Math.max(0, max - used) : room;
   return {
     max,
     used,
-    remaining: Math.max(0, max - used),
-    atLimit: used >= max,
+    remaining,
+    atLimit: remaining <= 0,
   };
 }
 
@@ -2710,6 +2787,10 @@ async function triggerSync(background) {
       return;
     }
     if (!report || !report.offline) await refreshOrgPolicy();
+    try {
+      await loadData();
+    } catch (e) {
+    }
     if (report && report.errors && report.errors.length) {
       linkState.needs_reauth = report.errors.includes("reauth_required") || linkState.needs_reauth;
       if (report.errors.includes("app_update_required")) {
@@ -2728,7 +2809,6 @@ async function triggerSync(background) {
       window.Analytics && window.Analytics.track("sync_completed", {
         pulled: report.pulled, pushed: report.pushed, deleted: report.deleted,
       });
-      await loadData();
     }
   } catch (err) {
     if (isUnlinkedError(err)) {
@@ -2826,22 +2906,80 @@ function showConnectWaiting(waiting) {
   $("connect-waiting").classList.toggle("hidden", !waiting);
 }
 
+async function readPendingLink() {
+  try {
+    return await invoke("pending_link");
+  } catch (e) {
+    return null;
+  }
+}
+
+function openConnect(returnScreen) {
+  connectReturnScreen = returnScreen;
+  resetConnectScreen();
+  showScreen("connect");
+}
+
+function leaveConnect() {
+  connectPoller.stop();
+  showConnectWaiting(false);
+  showScreen(connectReturnScreen);
+}
+
 async function startConnect() {
   hideError("connect-error");
   const btn = $("connect-start");
   setLoading(btn, true);
   try {
-    await invoke("link_start", { serverUrl: connectServerValue() || null, installId: installId() });
+    await invoke("link_start", { serverUrl: connectServerValue() || null });
     showConnectWaiting(true);
     connectPoller.start();
   } catch (err) {
-    showError("connect-error", te(String(err)));
+    await showConnectFailure(err);
   } finally {
     setLoading(btn, false);
   }
 }
 
-function createLinkPoller(onConnected, onTimeout) {
+async function showConnectFailure(err) {
+  if (await readPendingLink()) {
+    showConnectWaiting(true);
+    showError("connect-waiting-error", te(String(err)));
+    connectPoller.start();
+    return;
+  }
+  connectPoller.stop();
+  showConnectWaiting(false);
+  showError("connect-error", te(String(err)));
+}
+
+async function reopenConnectPage() {
+  hideError("connect-waiting-error");
+  try {
+    await invoke("link_open");
+  } catch (err) {
+    await showConnectFailure(err);
+  }
+}
+
+async function cancelConnect() {
+  hideError("connect-waiting-error");
+  const btn = $("connect-cancel");
+  setLoading(btn, true);
+  let nothingPending = false;
+  try {
+    await invoke("link_cancel");
+    nothingPending = true;
+  } catch (err) {
+    nothingPending = !(await readPendingLink());
+    if (!nothingPending) showError("connect-waiting-error", te(String(err)));
+  } finally {
+    setLoading(btn, false);
+  }
+  if (nothingPending) leaveConnect();
+}
+
+function createLinkPoller(onConnected, onFailed) {
   let timer = null;
   let run = 0;
   function stop() {
@@ -2851,17 +2989,13 @@ function createLinkPoller(onConnected, onTimeout) {
   function start() {
     stop();
     const mine = run;
-    const deadline = Date.now() + CONNECT_POLL_MAX_MS;
     const beat = async () => {
-      if (Date.now() > deadline) {
-        stop();
-        onTimeout();
-        return;
-      }
       let res = null;
+      let failure = null;
       try {
         res = await invoke("link_poll");
       } catch (e) {
+        failure = e;
       }
       if (mine !== run) return;
       if (res && res.connected) {
@@ -2869,6 +3003,13 @@ function createLinkPoller(onConnected, onTimeout) {
         await onConnected(res);
         return;
       }
+      if (failure !== null && !(await readPendingLink())) {
+        if (mine !== run) return;
+        stop();
+        onFailed(failure);
+        return;
+      }
+      if (mine !== run) return;
       timer = setTimeout(beat, CONNECT_POLL_MS);
     };
     timer = setTimeout(beat, CONNECT_POLL_MS);
@@ -2876,11 +3017,11 @@ function createLinkPoller(onConnected, onTimeout) {
   return { start, stop };
 }
 
-const connectPoller = createLinkPoller(onConnectApproved, onConnectTimeout);
+const connectPoller = createLinkPoller(onConnectApproved, onConnectFailed);
 
-function onConnectTimeout() {
+function onConnectFailed(err) {
   showConnectWaiting(false);
-  showError("connect-error", t("connect.timeout"));
+  showError("connect-error", te(String(err)));
 }
 
 async function onConnectApproved(res) {
@@ -2888,27 +3029,21 @@ async function onConnectApproved(res) {
     localStorage.setItem("cs_lang", res.language);
     applyLanguage();
   }
-  showConnectWaiting(false);
-  if (connectFromSettings) {
-    try {
-      linkState = await invoke("link_finalize");
-      window.Analytics && window.Analytics.track("account_linked");
-      if (linkState.server_url) localStorage.setItem("cs_server_url", linkState.server_url);
-      await triggerSync(false);
-    } catch (e) {
-      toast(t("sync.linkFinalizeError"));
-    }
-    connectFromSettings = false;
-    await loadData();
-    showScreen("main");
-  } else {
-    pendingAccountLink = true;
-    showScreen("create");
-    $("create-pw").focus();
+  try {
+    linkState = await invoke("link_finalize");
+  } catch (err) {
+    await showConnectFailure(err);
+    return;
   }
+  window.Analytics && window.Analytics.track("account_linked");
+  if (linkState.server_url) localStorage.setItem("cs_server_url", linkState.server_url);
+  showConnectWaiting(false);
+  await triggerSync(false);
+  await loadData();
+  showScreen("main");
 }
 
-const reauthPoller = createLinkPoller(onReauthApproved, onReauthTimeout);
+const reauthPoller = createLinkPoller(onReauthApproved, onReauthFailed);
 
 function endReauth() {
   reauthBusy = false;
@@ -2916,41 +3051,75 @@ function endReauth() {
   renderSyncChip();
 }
 
+function resumeReauth() {
+  reauthBusy = true;
+  renderSyncChip();
+  reauthPoller.start();
+}
+
+async function reauthFailed(err, quietWhilePending) {
+  if (await readPendingLink()) {
+    if (!quietWhilePending) toast(te(String(err)));
+    resumeReauth();
+    return;
+  }
+  endReauth();
+  await refreshLinkStatus();
+  if (String(err) === "link_account_unknown") offerRelinkByDisconnect();
+  else toast(te(String(err)));
+}
+
 async function startReauth() {
   if (reauthBusy) return;
   reauthBusy = true;
   renderSyncChip();
   try {
-    await invoke("link_start", {
-      serverUrl: linkState.server_url || null,
-      installId: installId(),
-    });
+    await invoke("link_start", { serverUrl: linkState.server_url || null });
   } catch (err) {
-    endReauth();
-    toast(te(String(err)));
+    await reauthFailed(err);
     return;
   }
   toast(t("sync.reauthStarted"));
   reauthPoller.start();
 }
 
-function onReauthTimeout() {
-  endReauth();
-  toast(t("sync.reauthTimeout"));
+function onReauthFailed(err) {
+  reauthFailed(err, true);
 }
 
 async function onReauthApproved() {
   try {
     await invoke("link_finalize");
-    await refreshLinkStatus();
-  } catch (e) {
-    endReauth();
-    toast(t("sync.linkFinalizeError"));
+  } catch (err) {
+    await reauthFailed(err, true);
     return;
   }
   endReauth();
+  await refreshLinkStatus();
   await triggerSync(false);
   toast(t("sync.reauthDone"));
+}
+
+function offerRelinkByDisconnect() {
+  if (orgPolicy.managed && orgPolicy.require_account_link) {
+    openAlert(t("sync.relinkUnknownAskAdmin"));
+    return;
+  }
+  openConfirm(t("sync.relinkUnknownAccount"), () => openDisconnect({ thenConnect: true }), {
+    label: t("sync.relinkDisconnectAndConnect"),
+    primary: true,
+  });
+}
+
+async function resumePendingLink() {
+  if (!(await readPendingLink())) return;
+  if (linkState.linked) {
+    resumeReauth();
+    return;
+  }
+  openConnect("main");
+  showConnectWaiting(true);
+  connectPoller.start();
 }
 
 let currentPhones = [];
@@ -3478,7 +3647,7 @@ async function loadAccount() {
       showAccountState("error");
       return;
     }
-    const codesUsed = credentials.length;
+    const codesUsed = linkState.credentials_used ?? credentials.length;
     const phonesUsed = Array.isArray(phones) ? phones.length : currentPhones.length;
 
     $("account-email-val").textContent = user.email || "·";
@@ -3505,6 +3674,7 @@ async function loadAccount() {
       : t("sync.notSynced");
 
     showAccountState("content");
+    loadDevices();
   } catch (err) {
     if (isUnlinkedError(err)) {
       await handleAccountUnlinked();
@@ -3512,6 +3682,194 @@ async function loadAccount() {
     }
     showAccountState("error");
   }
+}
+
+let disconnectSession = 0;
+let disconnectPreview = null;
+let disconnectThenConnect = false;
+
+async function openDisconnect(opts) {
+  const session = ++disconnectSession;
+  disconnectThenConnect = !!(opts && opts.thenConnect);
+  let preview;
+  try {
+    preview = await invoke("disconnect_preview");
+  } catch (err) {
+    if (session === disconnectSession) toast(te(String(err)));
+    return;
+  }
+  if (session !== disconnectSession || !vaultUnlocked) return;
+  showDisconnectPreview(preview, false);
+  $("disconnect-modal").classList.remove("hidden");
+}
+
+function closeDisconnect() {
+  disconnectSession += 1;
+  disconnectPreview = null;
+  setLoading($("disconnect-confirm"), false);
+  $("disconnect-modal").classList.add("hidden");
+}
+
+function disconnectCodeText(c) {
+  const label = (c.label || "").trim() || t("disconnect.unnamed");
+  return c.account ? label + " · " + c.account : label;
+}
+
+function renderDisconnectGroup(kind, codes, count) {
+  $("disconnect-" + kind + "-group").classList.toggle("hidden", count === 0);
+  $("disconnect-" + kind + "-title").textContent = tCount("disconnect." + kind, count);
+  const list = $("disconnect-" + kind + "-list");
+  list.innerHTML = "";
+  codes.forEach((c) => {
+    const li = document.createElement("li");
+    li.textContent = disconnectCodeText(c);
+    li.classList.toggle("is-shared", !!c.is_shared);
+    list.appendChild(li);
+  });
+  if (count > codes.length) {
+    const li = document.createElement("li");
+    li.className = "disconnect-more";
+    li.textContent = t("disconnect.more", { count: count - codes.length });
+    list.appendChild(li);
+  }
+}
+
+function showDisconnectPreview(preview, changed) {
+  disconnectPreview = preview;
+  renderDisconnectGroup("deleted", preview.deleted || [], preview.deleted_count || 0);
+  renderDisconnectGroup("kept", preview.kept || [], preview.kept_count || 0);
+  const pending = $("disconnect-pending");
+  pending.classList.toggle("hidden", !preview.pending_changes);
+  if (preview.pending_changes) {
+    pending.textContent = tCount("disconnect.pendingChanges", preview.pending_changes);
+  }
+  $("disconnect-changed").classList.toggle("hidden", !changed);
+  hideError("disconnect-error");
+}
+
+async function confirmDisconnect() {
+  if (!disconnectPreview) return;
+  const session = disconnectSession;
+  setLoading($("disconnect-confirm"), true);
+  let outcome = null;
+  let failure = null;
+  try {
+    outcome = await invoke("disconnect", { preview: disconnectPreview });
+  } catch (err) {
+    failure = err;
+  }
+  if (session !== disconnectSession) return;
+  setLoading($("disconnect-confirm"), false);
+  cancelQueuedSync();
+  await reloadAccountState();
+  if (session !== disconnectSession) return;
+  if (failure !== null) {
+    showError("disconnect-error", te(String(failure)));
+    return;
+  }
+  if (outcome.outcome === "disconnect_changed") {
+    showDisconnectPreview(outcome.preview, true);
+    return;
+  }
+  const thenConnect = disconnectThenConnect;
+  closeDisconnect();
+  if (thenConnect) openConnect("main");
+  else if (currentScreen === "account") showScreen("main");
+  if (outcome.server_unreachable) openAlert(t("settings.disconnectedOffline"));
+}
+
+let devicesSession = 0;
+
+function closeDevices() {
+  devicesSession += 1;
+}
+
+function showDevicesState(which) {
+  ["devices-loading", "devices-error", "devices-list"].forEach((id) =>
+    $(id).classList.toggle("hidden", id !== "devices-" + which)
+  );
+}
+
+async function loadDevices() {
+  const session = ++devicesSession;
+  showDevicesState("loading");
+  let devices;
+  try {
+    devices = await invoke("devices_list");
+  } catch (err) {
+    if (session !== devicesSession) return;
+    $("devices-error-text").textContent = te(String(err));
+    showDevicesState("error");
+    return;
+  }
+  if (session !== devicesSession) return;
+  renderDevices(devices || []);
+  showDevicesState("list");
+}
+
+function deviceSeenText(d) {
+  if (!d.last_seen_at) return "";
+  const at = Math.floor(Date.parse(d.last_seen_at) / 1000);
+  return Number.isFinite(at) ? t("devices.lastSeen", { time: relativeTime(at) }) : "";
+}
+
+function renderDevices(devices) {
+  const list = $("devices-list");
+  list.innerHTML = "";
+  devices.forEach((d) => {
+    const row = document.createElement("div");
+    row.className = "device-row" + (d.is_this_device ? " is-this-device" : "");
+    const info = document.createElement("div");
+    info.className = "device-info";
+    const name = document.createElement("div");
+    name.className = "device-name";
+    name.textContent = (d.name || "").trim() || t("devices.unnamed");
+    info.appendChild(name);
+    const meta = document.createElement("div");
+    meta.className = "device-meta";
+    meta.textContent = [d.app_version ? t("devices.version", { version: d.app_version }) : "", deviceSeenText(d)]
+      .filter(Boolean)
+      .join(" · ");
+    info.appendChild(meta);
+    row.appendChild(info);
+    if (d.is_this_device) {
+      const tag = document.createElement("span");
+      tag.className = "device-tag";
+      tag.textContent = t("devices.thisDevice");
+      row.appendChild(tag);
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-ghost device-remove";
+      btn.textContent = t("devices.remove");
+      btn.addEventListener("click", () => confirmRemoveDevice(d));
+      row.appendChild(btn);
+    }
+    list.appendChild(row);
+  });
+  if (devices.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "device-empty";
+    empty.textContent = t("devices.none");
+    list.appendChild(empty);
+  }
+}
+
+function confirmRemoveDevice(d) {
+  const name = (d.name || "").trim() || t("devices.unnamed");
+  openConfirm(
+    t("devices.removeConfirm", { name }),
+    async () => {
+      try {
+        await invoke("device_revoke", { id: d.id });
+        toast(t("devices.removed"));
+      } catch (err) {
+        toast(te(String(err)));
+      }
+      await loadDevices();
+    },
+    { label: t("devices.remove") }
+  );
 }
 
 function setLimitBar(prefix, used, max) {
@@ -3648,11 +4006,20 @@ function openSettings() {
   $("autotype-toggle").checked = autotypeEnabled;
   $("autotype-enter-toggle").checked = autotypeEnter;
   $("analytics-toggle").checked = window.Analytics ? window.Analytics.isEnabled() : true;
+  hideError("analytics-save-error");
+  if (window.Analytics) {
+    window.Analytics.refresh()
+      .then((on) => { $("analytics-toggle").checked = on; })
+      .catch(() => {});
+  }
   $("crash-toggle").checked = window.CrashReporter ? window.CrashReporter.isEnabled() : true;
   $("storage-mode").textContent = statusInfo.portable ? t("settings.portable") : t("settings.installed");
   $("data-path").textContent = statusInfo.data_dir;
   renderSettingsFooter();
   $("install-id-value").textContent = installId();
+  resolveInstallId()
+    .then((id) => { $("install-id-value").textContent = id; })
+    .catch(() => {});
   $("update-autocheck-toggle").checked = updateAutoCheck;
   $("update-beta-toggle").checked = updateChannel === "beta";
   resetUpdateUi();
@@ -3758,8 +4125,9 @@ function revealUpdatesSection() {
   else refreshOpenSettingsSection();
 }
 
-function updateTelemetry(args) {
-  return Object.assign({}, args, { installId: installId(), os: appOsVersion });
+async function updateTelemetry(args) {
+  const id = await resolveInstallId().catch(() => "");
+  return Object.assign({}, args, { installId: id, os: appOsVersion });
 }
 
 async function runUpdateCheck(trigger) {
@@ -3769,7 +4137,7 @@ async function runUpdateCheck(trigger) {
   if (manual) setUpdateStatus(t("updates.checking"), "checking");
   refreshServerConfig();
   try {
-    const info = await invoke("check_for_update", updateTelemetry({ channel: updateChannel, lang: LANG }));
+    const info = await invoke("check_for_update", await updateTelemetry({ channel: updateChannel, lang: LANG }));
     lastUpdateCheckAt = Date.now();
     if (info && info.available) {
       lastUpdateInfo = info;
@@ -3796,9 +4164,7 @@ async function runUpdateCheck(trigger) {
 
 async function refreshServerConfig() {
   try {
-    const cfg = await invoke("fetch_desktop_config");
-    if (!cfg || !window.Analytics) return;
-    window.Analytics.setConfig(cfg.umami_url, cfg.umami_website_id);
+    await invoke("fetch_desktop_config");
   } catch (e) {
   }
 }
@@ -3946,7 +4312,7 @@ async function installUpdate() {
   $("update-available-panel").classList.add("hidden");
   renderUpdateProgress({ phase: "download", downloaded: 0, total: 0 });
   try {
-    await invoke("install_update", updateTelemetry({ channel: updateChannel, lang: LANG }));
+    await invoke("install_update", await updateTelemetry({ channel: updateChannel, lang: LANG }));
     renderUpdateProgress({ phase: "restart" });
   } catch (e) {
     const msg = te(String(e));
@@ -4299,13 +4665,9 @@ async function runImportAction(invoker, emptyKey) {
   hideError("import-error");
   $("import-scanning").classList.remove("hidden");
   try {
-    const items = await invoker();
-    if (items === null) return;
-    if (!items || items.length === 0) {
-      showError("import-error", t(emptyKey));
-      return;
-    }
-    showImportPreview(items);
+    const parsed = await invoker();
+    if (parsed === null) return;
+    showImportParsed(parsed, emptyKey);
   } catch (err) {
     const code = String(err);
     const specific = I18N[LANG].errors && I18N[LANG].errors[code];
@@ -4313,6 +4675,22 @@ async function runImportAction(invoker, emptyKey) {
   } finally {
     $("import-scanning").classList.add("hidden");
   }
+}
+
+const NOTHING_PARSED = { items: [], skipped: 0 };
+
+function showImportParsed(parsed, emptyKey) {
+  const items = (parsed && parsed.items) || [];
+  const skipped = (parsed && parsed.skipped) || 0;
+  if (items.length === 0) {
+    showError(
+      "import-error",
+      skipped > 0 ? tCount("exportImport.importAllSkipped", skipped) : t(emptyKey)
+    );
+    return false;
+  }
+  showImportPreview(items, skipped);
+  return true;
 }
 
 let importEncryptedPath = null;
@@ -4336,16 +4714,11 @@ async function submitImportEncrypted() {
   hideError("import-error");
   setLoading($("import-enc-submit"), true);
   try {
-    const items = await invoke("import_parse_encrypted_file", {
+    const parsed = await invoke("import_parse_encrypted_file", {
       path: importEncryptedPath,
       password: $("import-enc-pw").value,
     });
-    if (!items || items.length === 0) {
-      showError("import-error", t("exportImport.importNoData"));
-      return;
-    }
-    showImportEncryptedPane(null);
-    showImportPreview(items);
+    if (showImportParsed(parsed, "exportImport.importNoData")) showImportEncryptedPane(null);
   } catch (err) {
     showError("import-error", te(String(err)));
   } finally {
@@ -4384,7 +4757,7 @@ async function importPickFile(mode) {
 async function importFromClipboardImage() {
   await runImportAction(async () => {
     const payloads = await invoke("qr_from_clipboard_image");
-    if (!payloads || payloads.length === 0) return [];
+    if (!payloads || payloads.length === 0) return NOTHING_PARSED;
     return invoke("import_parse_text", { text: payloads.join("\n") });
   }, "exportImport.importNoQrFound");
 }
@@ -4392,17 +4765,16 @@ async function importFromClipboardImage() {
 async function importFromScreens() {
   await runImportAction(async () => {
     const payloads = await captureScreens();
-    if (!payloads || payloads.length === 0) return [];
+    if (!payloads || payloads.length === 0) return NOTHING_PARSED;
     return invoke("import_parse_text", { text: payloads.join("\n") });
   }, "exportImport.importNoQrScreen");
 }
 
-function showImportPreview(items) {
-  if (!items || items.length === 0) {
-    showError("import-error", t("exportImport.importNoData"));
-    return;
-  }
+function showImportPreview(items, skipped) {
   importItems = items.map((it) => ({ item: it, selected: true }));
+  const skippedNote = $("import-skipped-note");
+  skippedNote.classList.toggle("hidden", !skipped);
+  if (skipped) skippedNote.textContent = tCount("exportImport.importSomeSkipped", skipped);
   $("import-selectall").checked = true;
   renderImportPreview();
   hideError("import-error2");
@@ -4556,6 +4928,16 @@ function setLoading(btn, on) {
   btn.disabled = on;
 }
 
+function openCreate(thenConnect) {
+  connectAfterCreate = thenConnect;
+  const subtitle = $("create-subtitle");
+  const key = thenConnect ? "create.subtitleConnectNext" : "create.subtitle";
+  subtitle.setAttribute("data-i18n", key);
+  subtitle.textContent = t(key);
+  showScreen("create");
+  $("create-pw").focus();
+}
+
 async function doCreate(e) {
   e.preventDefault();
   hideError("create-error");
@@ -4572,19 +4954,11 @@ async function doCreate(e) {
     $("create-pw2").value = "";
     updateStrength();
     window.Analytics && window.Analytics.track("vault_created");
-
-    if (pendingAccountLink) {
-      try {
-        linkState = await invoke("link_finalize");
-        window.Analytics && window.Analytics.track("account_linked");
-        if (linkState.server_url) localStorage.setItem("cs_server_url", linkState.server_url);
-        await triggerSync(false);
-      } catch (e) {
-        toast(t("sync.linkFinalizeError"));
-      }
-      pendingAccountLink = false;
-    }
     await afterUnlock();
+    if (connectAfterCreate) {
+      connectAfterCreate = false;
+      openConnect("main");
+    }
   } catch (err) {
     showError("create-error", te(String(err)));
   } finally {
@@ -4624,7 +4998,8 @@ async function afterUnlock() {
   showScreen("main");
   resetAutoLock();
   await refreshLinkStatus();
-  if (linkState.linked && !pendingAccountLink) {
+  await resumePendingLink();
+  if (linkState.linked && !reauthBusy) {
     triggerSync(true);
   }
 }
@@ -4911,45 +5286,24 @@ function wire() {
     });
   });
 
-  $("firstrun-account").addEventListener("click", () => {
-    connectFromSettings = false;
-    connectReturnScreen = "firstrun";
-    resetConnectScreen();
-    showScreen("connect");
-  });
-  $("firstrun-local").addEventListener("click", () => {
-    showScreen("create");
-    $("create-pw").focus();
-  });
+  $("firstrun-account").addEventListener("click", () => openCreate(true));
+  $("firstrun-local").addEventListener("click", () => openCreate(false));
 
   $("connect-advanced-toggle").addEventListener("click", () => {
     $("connect-advanced-panel").classList.toggle("hidden");
     $("connect-advanced-toggle").classList.toggle("open");
   });
   $("connect-start").addEventListener("click", startConnect);
-  $("connect-back").addEventListener("click", () => {
-    connectPoller.stop();
-    showScreen(connectReturnScreen);
-    connectFromSettings = false;
-  });
-  $("connect-cancel").addEventListener("click", () => {
-    connectPoller.stop();
-    showConnectWaiting(false);
-    showScreen(connectReturnScreen);
-    connectFromSettings = false;
-  });
+  $("connect-back").addEventListener("click", leaveConnect);
+  $("connect-cancel").addEventListener("click", cancelConnect);
+  $("connect-reopen").addEventListener("click", reopenConnectPage);
 
   $("sync-chip").addEventListener("click", () => {
     if (linkState.needs_reauth) startReauth();
     else triggerSync(false);
   });
 
-  $("header-connect").addEventListener("click", () => {
-    connectFromSettings = true;
-    connectReturnScreen = "main";
-    resetConnectScreen();
-    showScreen("connect");
-  });
+  $("header-connect").addEventListener("click", () => openConnect("main"));
 
   $("sync-now-btn").addEventListener("click", async () => {
     const btn = $("sync-now-btn");
@@ -4961,24 +5315,10 @@ function wire() {
     }
     renderAccountSettings();
   });
-  $("connect-account-btn").addEventListener("click", () => {
-    connectFromSettings = true;
-    connectReturnScreen = "settings";
-    resetConnectScreen();
-    showScreen("connect");
-  });
-  $("disconnect-btn").addEventListener("click", () => {
-    openConfirm(t("settings.disconnectConfirm"), async () => {
-      try {
-        const { server_unreachable } = await invoke("link_disconnect");
-        if (server_unreachable) openAlert(t("settings.disconnectedOffline"));
-        cancelQueuedSync();
-        await refreshLinkStatus();
-        await loadData();
-        renderAccountSettings();
-      } catch (err) { toast(te(String(err))); }
-    });
-  });
+  $("connect-account-btn").addEventListener("click", () => openConnect("settings"));
+  $("disconnect-btn").addEventListener("click", () => openDisconnect());
+  $("disconnect-cancel").addEventListener("click", closeDisconnect);
+  $("disconnect-confirm").addEventListener("click", confirmDisconnect);
 
   const serverCheckRetry = $("server-check-retry");
   if (serverCheckRetry) {
@@ -4992,7 +5332,7 @@ function wire() {
       await refreshOrgPolicy();
       await loadData();
       serverCheckRetry.disabled = false;
-      if (orgPolicy.managed && orgPolicy.codes_locked) {
+      if (orgPolicy.codes_locked) {
         setServerCheckNote(
           t(orgPolicy.server_denied ? "serverCheck.stillDenied" : "serverCheck.stillOffline")
         );
@@ -5025,22 +5365,13 @@ function wire() {
     setLoading(btn, false);
     await loadAccount();
   });
-  $("account-disconnect-btn").addEventListener("click", () => {
-    openConfirm(t("settings.disconnectConfirm"), async () => {
-      try {
-        const { server_unreachable } = await invoke("link_disconnect");
-        if (server_unreachable) openAlert(t("settings.disconnectedOffline"));
-        cancelQueuedSync();
-        await refreshLinkStatus();
-        await loadData();
-        showScreen("main");
-      } catch (err) { toast(te(String(err))); }
-    });
-  });
+  $("account-disconnect-btn").addEventListener("click", () => openDisconnect());
+  $("devices-retry").addEventListener("click", loadDevices);
 
-  $("analytics-toggle").addEventListener("change", (e) => {
-    window.Analytics && window.Analytics.setEnabled(e.target.checked);
-  });
+  $("analytics-toggle").addEventListener("change", (e) => saveAnalyticsChoice(e.target.checked));
+  $("analytics-save-retry").addEventListener("click", () =>
+    saveAnalyticsChoice($("analytics-toggle").checked)
+  );
   $("crash-toggle").addEventListener("change", (e) => {
     window.CrashReporter && window.CrashReporter.setEnabled(e.target.checked);
   });
@@ -5051,10 +5382,26 @@ function wire() {
   wireGlobalKeys();
 }
 
+async function saveAnalyticsChoice(wanted) {
+  const toggle = $("analytics-toggle");
+  const note = $("analytics-save-error");
+  toggle.disabled = true;
+  hideError("analytics-save-error");
+  try {
+    toggle.checked = await window.Analytics.setEnabled(wanted);
+  } catch (e) {
+    toggle.checked = window.Analytics.isEnabled();
+    note.classList.remove("hidden");
+  } finally {
+    toggle.disabled = false;
+  }
+}
+
 function resetConnectScreen() {
   connectPoller.stop();
   showConnectWaiting(false);
   hideError("connect-error");
+  hideError("connect-waiting-error");
   $("connect-advanced-panel").classList.add("hidden");
   $("connect-advanced-toggle").classList.remove("open");
 }
@@ -5126,6 +5473,18 @@ function wireGlobalKeys() {
   });
 }
 
+async function startAnalytics() {
+  if (!window.Analytics) return;
+  try {
+    await window.Analytics.carryOver();
+  } catch (e) {
+    return;
+  }
+  await refreshServerConfig();
+  window.Analytics.track("app_opened");
+  await window.Analytics.flush();
+}
+
 async function init() {
   document.addEventListener("contextmenu", (e) => {
     if (!e.target.closest(".code-digits, .reveal-secret, .settings-path, input, textarea")) {
@@ -5156,9 +5515,8 @@ async function init() {
   wireTauriEvents();
   updateTray();
 
-  await resolveInstallId();
-
-  window.Analytics && window.Analytics.track("app_opened");
+  resolveInstallId().catch(() => {});
+  startAnalytics();
   window.CrashReporter && window.CrashReporter.uploadPending();
   invoke("app_runtime_info").then((info) => {
     if (info && info.app_version) {

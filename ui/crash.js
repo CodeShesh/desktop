@@ -26,7 +26,6 @@
       try {
         await invoke("submit_crash_report", {
           serverUrl: localStorage.getItem(SERVER_KEY),
-          installId: window.CS_INSTALL_ID,
           log: String(r.content),
         });
         await invoke("discard_crash_report", { name: r.name });

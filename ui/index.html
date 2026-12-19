@@ -102,7 +102,12 @@
           <div class="connect-spinner"></div>
           <p class="auth-subtitle" data-i18n="connect.waiting"></p>
           <p class="firstrun-hint" data-i18n="connect.waitingHint"></p>
-          <button type="button" class="btn-ghost" id="connect-cancel" data-i18n="common.cancel"></button>
+          <div class="error-msg hidden" id="connect-waiting-error"></div>
+          <button type="button" class="btn-secondary" id="connect-reopen" data-i18n="connect.reopen"></button>
+          <button type="button" class="btn-ghost" id="connect-cancel">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-label" data-i18n="common.cancel"></span>
+          </button>
         </div>
       </div>
     </section>
@@ -114,7 +119,7 @@
           <h1 data-i18n="app.name">Code Shesh</h1>
         </div>
         <h2 class="auth-title" data-i18n="create.title"></h2>
-        <p class="auth-subtitle" data-i18n="create.subtitle"></p>
+        <p class="auth-subtitle" id="create-subtitle" data-i18n="create.subtitle"></p>
         <form id="create-form" autocomplete="off">
           <div class="input-group">
             <input type="password" id="create-pw" data-i18n-placeholder="create.passwordPlaceholder" />
@@ -320,6 +325,16 @@
             <path d="M10 6h4M10 10h4M10 14h4M10 18h4"/>
           </svg>
           <span id="edit-shared-notice-text"></span>
+        </div>
+        <div class="info-box info-box-warn hidden" id="edit-rejected-notice">
+          <svg viewBox="0 0 24 24" class="ic" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <path d="M12 9v4M12 17h.01"/>
+          </svg>
+          <div>
+            <div data-i18n="credential.rejectedTitle"></div>
+            <ul class="rejected-list" id="edit-rejected-list"></ul>
+          </div>
         </div>
 
         <label class="field-label" data-i18n="credential.label"></label>
@@ -740,6 +755,10 @@
                       <span class="switch-track"><span class="switch-thumb"></span></span>
                     </span>
                   </label>
+                  <div class="error-msg settings-inline-error hidden" id="analytics-save-error">
+                    <span data-i18n="settings.analyticsNotSaved"></span>
+                    <button type="button" class="btn-link" id="analytics-save-retry" data-i18n="common.retry"></button>
+                  </div>
                   <label class="settings-toggle" for="crash-toggle">
                     <div class="settings-toggle-text">
                       <div class="settings-sublabel-strong" data-i18n="settings.crash"></div>
@@ -880,6 +899,23 @@
               <span class="btn-label" data-i18n="account.syncNow"></span>
             </button>
             <button type="button" class="btn-danger account-full-btn" id="account-disconnect-btn" data-i18n="account.disconnect"></button>
+          </div>
+
+          <div class="account-section">
+            <h3 class="section-title">
+              <svg viewBox="0 0 24 24" class="ic"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+              <span data-i18n="devices.title"></span>
+            </h3>
+            <div class="account-card devices-card">
+              <div id="devices-loading" class="tab-center">
+                <div class="connect-spinner"></div>
+              </div>
+              <div id="devices-error" class="hidden">
+                <div class="error-msg" id="devices-error-text"></div>
+                <button type="button" class="btn-secondary" id="devices-retry" data-i18n="account.retry"></button>
+              </div>
+              <div id="devices-list" class="devices-list hidden"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -1253,6 +1289,7 @@
             </button>
           </div>
 
+          <div class="import-quota-note hidden" id="import-skipped-note"></div>
           <div class="import-quota-note hidden" id="import-quota-note"></div>
 
           <div class="import-table-wrap">
@@ -1343,6 +1380,31 @@
         <div class="modal-actions">
           <button type="button" class="btn-ghost" id="policy-update-quit" data-i18n="updates.quit"></button>
           <button type="button" class="btn-primary" id="policy-update-now" data-i18n="updates.updateNow"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="disconnect-modal" class="modal-overlay hidden">
+      <div class="modal disconnect-modal">
+        <h3 data-i18n="disconnect.title"></h3>
+        <p class="modal-text" data-i18n="disconnect.intro"></p>
+        <div class="disconnect-group" id="disconnect-deleted-group">
+          <div class="disconnect-group-title" id="disconnect-deleted-title"></div>
+          <ul class="disconnect-list" id="disconnect-deleted-list"></ul>
+        </div>
+        <div class="disconnect-group" id="disconnect-kept-group">
+          <div class="disconnect-group-title" id="disconnect-kept-title"></div>
+          <ul class="disconnect-list" id="disconnect-kept-list"></ul>
+        </div>
+        <p class="disconnect-note hidden" id="disconnect-pending"></p>
+        <p class="disconnect-note hidden" id="disconnect-changed" data-i18n="disconnect.changed"></p>
+        <div class="error-msg hidden" id="disconnect-error"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="disconnect-cancel" data-i18n="common.cancel"></button>
+          <button type="button" class="btn-danger" id="disconnect-confirm">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-label" data-i18n="disconnect.confirm"></span>
+          </button>
         </div>
       </div>
     </div>

@@ -86,6 +86,11 @@ async function pollCodes() {
     const list = await invoke("codes_now");
     codeMap = {};
     for (const c of list) codeMap[c.id] = c;
+    const shown = credentials.filter((c) => codeMap[c.id]);
+    if (shown.length !== credentials.length) {
+      credentials = shown;
+      renderResults();
+    }
     updateRowCodes();
   } catch (e) {
   }
@@ -378,6 +383,9 @@ async function wireOpenEvent() {
     const ev = window.__TAURI__ && window.__TAURI__.event;
     if (!ev || !ev.listen) return;
     await ev.listen("palette-open", () => onPaletteOpen());
+    await ev.listen("account-state", () => {
+      if (!locked) loadData();
+    });
     await ev.listen("autotype-done", (e) => {
       const code = e && e.payload && e.payload.code;
       if (code && clipboardClearEnabled()) scheduleClipboardClear(code);
@@ -409,12 +417,6 @@ async function init() {
   await loadI18n();
   applySavedTheme();
   applyLang();
-
-  invoke("install_id")
-    .then((id) => {
-      if (id) window.CS_INSTALL_ID = id;
-    })
-    .catch(() => {});
 
   const onSearch = () => {
     selected = 0;

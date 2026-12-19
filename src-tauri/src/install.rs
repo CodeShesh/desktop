@@ -1,18 +1,8 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+pub use shesh_core::install::InstallState;
 
 pub const MAX_FORCED_SKIPS: u32 = 3;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstallState {
-    #[serde(default)]
-    pub install_id: String,
-    #[serde(default)]
-    pub exe_dir: String,
-    #[serde(default)]
-    pub forced_skip_version: String,
-    #[serde(default)]
-    pub forced_skips_used: u32,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallOrigin {

@@ -41,7 +41,8 @@
     "edit": "Edit",
     "clear": "Clear",
     "showPassword": "Show password",
-    "hidePassword": "Hide password"
+    "hidePassword": "Hide password",
+    "retry": "Try again"
   },
   "menu": {
     "copyCode": "Copy code",
@@ -79,7 +80,8 @@
       "tooShort": "Password must be at least 8 characters",
       "mismatch": "Passwords do not match",
       "failed": "Failed to create the vault"
-    }
+    },
+    "subtitleConnectNext": "Choose a vault password that encrypts all your codes on this device. Right after that, you will sign in to your account."
   },
   "unlock": {
     "title": "Unlock the Vault",
@@ -107,7 +109,7 @@
     "startBtn": "Sign in with browser",
     "waiting": "Waiting for approval in the browser...",
     "waitingHint": "Approve the link on the page that opened. You'll return here automatically.",
-    "timeout": "Approval timed out. Please try again."
+    "reopen": "Open the page again"
   },
   "sync": {
     "justNow": "just now",
@@ -126,7 +128,6 @@
     "reauthWaitingHint": "Approve the connection in the browser that opened",
     "reauthStarted": "Approve the connection in your browser",
     "reauthDone": "Reconnected",
-    "reauthTimeout": "The connection request expired, please try again",
     "synced": "Synced",
     "syncedAgo": "Synced · {time}",
     "offline": "No server connection",
@@ -137,7 +138,9 @@
     "connect": "Connect",
     "connectHint": "Connect a Code Shesh account and sync your codes",
     "error": "Sync error",
-    "linkFinalizeError": "Failed to save the link"
+    "relinkUnknownAccount": "This computer was connected by an older version of the app, so it cannot reconnect to your account directly. Disconnect it and connect again. The codes in your account come back with the first sync.",
+    "relinkDisconnectAndConnect": "Disconnect and connect",
+    "relinkUnknownAskAdmin": "This computer was connected by an older version of the app, so it cannot reconnect to your account directly. Your organization does not allow disconnecting it, so please ask whoever manages your organization for help."
   },
   "codes": {
     "title": "My Codes",
@@ -282,6 +285,13 @@
       "secretRequired": "Secret key is required",
       "invalidSecret": "That key isn't valid. Make sure you copied the full secret key from the website, or scan its QR code.",
       "failed": "Failed to save the code"
+    },
+    "rejectedBadge": "Change not saved",
+    "rejectedTitle": "The server did not accept your last change to this code:",
+    "rejectedGroup": {
+      "identity": "Name and account: {reason}",
+      "folders": "Folders: {reason}",
+      "totp": "Secret key and code settings: {reason}"
     }
   },
   "folders": {
@@ -334,7 +344,6 @@
     "autotypeEnterDesc": "Sends Enter right after typing the code",
     "syncNow": "Sync now",
     "disconnect": "Disconnect account",
-    "disconnectConfirm": "Disconnect the account from this computer? The account's codes will be removed from here (they stay in your account); codes you created locally will remain. Other computers stay connected.",
     "disconnectedOffline": "No server connection. This computer was disconnected here. If it still appears under Linked computers on the website, you can remove it there.",
     "localOnlyDesc": "This device is local-only. Connecting an account syncs codes with Code Shesh.",
     "connectAccount": "Connect account",
@@ -362,7 +371,8 @@
       "tooShort": "Password must be at least 8 characters",
       "mismatch": "Passwords do not match",
       "failed": "Failed to update the password"
-    }
+    },
+    "analyticsNotSaved": "Your choice was not saved."
   },
   "updates": {
     "title": "Updates",
@@ -414,15 +424,15 @@
     "body": "Your organization allows this app to be used only while it can reach the server and confirm that you may still use it. It has not managed to for a while, so it has stopped showing your codes.",
     "bodyNamed": "{org} allows this app to be used only while it can reach the server and confirm that you may still use it. It has not managed to for a while, so it has stopped showing your codes.",
     "deniedTitle": "Your account is not active",
-    "deniedBody": "The server was reached and it says this account cannot be used at the moment. Your codes stay on this computer and nothing has been removed, but the app cannot show them until the account is active again. Please speak to whoever manages your organization.",
-    "deniedBodyNamed": "The server was reached and it says this account cannot be used at the moment. Your codes stay on this computer and nothing has been removed, but the app cannot show them until the account is active again. Please speak to whoever manages {org}.",
-    "nothingDeleted": "Nothing has been deleted. Every code is still here, and they all come back the moment the app reaches the server again.",
+    "deniedBody": "The server was reached and it says this account cannot be used at the moment. The app cannot show your codes until the account is active again. Please speak to whoever manages your organization.",
+    "deniedBodyNamed": "The server was reached and it says this account cannot be used at the moment. The app cannot show your codes until the account is active again. Please speak to whoever manages {org}.",
     "lastCheck": "Last successful check: {when} ({ago})",
     "neverChecked": "This app has not managed a successful check yet on this computer.",
     "retry": "Try again now",
     "trying": "Trying to reach the server...",
     "stillOffline": "Still no answer. Check your internet connection and try again.",
-    "stillDenied": "The server still says this account cannot be used. Please speak to whoever manages your organization."
+    "stillDenied": "The server still says this account cannot be used. Please speak to whoever manages your organization.",
+    "codesReturn": "When a check succeeds, the app shows the codes it still holds."
   },
   "exportImport": {
     "title": "Export & Import",
@@ -515,7 +525,11 @@
     "importQuotaNote": "Your plan has room for {remaining} more codes (limit {max}). The rest of the selection will not be imported.",
     "importQuotaNoteOne": "Your plan has room for 1 more code (limit {max}). The rest of the selection will not be imported.",
     "importLimitSkipped": "{count} codes were not imported. Your plan's code limit ({max}) was reached",
-    "importLimitSkippedOne": "1 code was not imported. Your plan's code limit ({max}) was reached"
+    "importLimitSkippedOne": "1 code was not imported. Your plan's code limit ({max}) was reached",
+    "importAllSkipped": "Found {count} entries, but none can be imported. Only time-based codes (TOTP) can be imported.",
+    "importAllSkippedOne": "Found 1 entry, but it cannot be imported. Only time-based codes (TOTP) can be imported.",
+    "importSomeSkipped": "{count} entries were left out because only time-based codes (TOTP) can be imported.",
+    "importSomeSkippedOne": "1 entry was left out because only time-based codes (TOTP) can be imported."
   },
   "nav": {
     "codes": "Codes",
@@ -641,7 +655,64 @@
     "export_forbidden_by_org": "Your organization does not allow exporting codes from this device.",
     "account_link_required_by_org": "Your organization requires this computer to stay connected to the account.",
     "app_update_required": "Your organization requires a newer version of the app.",
-    "server_check_required_by_org": "Your organization allows this app to be used only while it can reach the server. Connect to the internet and try again. Nothing has been deleted.",
-    "account_access_denied": "The server says this account cannot be used at the moment. Please speak to whoever manages your organization."
+    "server_check_required_by_org": "Your organization allows this app to be used only while it can reach the server. Connect to the internet and try again.",
+    "account_access_denied": "The server says this account cannot be used at the moment. Please speak to whoever manages your organization.",
+    "codes_locked": "Your codes are hidden until the app can check with the server.",
+    "credential_in_trash": "This code is in the trash on the website. Restore it there to use it again.",
+    "invalid_base32_secret": "The secret key is not valid. Check that you copied all of it.",
+    "invalid_totp_algorithm": "This algorithm is not supported.",
+    "invalid_totp_digits": "A code must have 6 to 8 digits.",
+    "invalid_value": "The server did not accept one of the values.",
+    "link_account_mismatch": "You approved the connection with a different account. Sign in with the account this computer was connected to.",
+    "link_account_unknown": "This computer cannot tell which account it was connected to.",
+    "link_expired": "The connection request expired. Please try again.",
+    "link_in_progress": "A connection is waiting for approval. Finish it or cancel it first.",
+    "link_open_failed": "The browser did not open. Use the button to open the page again.",
+    "not_allowed_to_edit_collection": "You do not have permission to change codes in this collection.",
+    "not_allowed_to_share_vault_codes": "Your organization does not allow sharing codes from this vault.",
+    "operation_skipped": "Another action is still running. Please try again in a moment.",
+    "shared_code_unavailable": "This shared code is not available right now.",
+    "sync_in_progress": "A sync is already running. Please try again in a moment.",
+    "sync_transport_failed": "The secure connection to the server failed. Please try again.",
+    "unsupported_otp_type": "Only time-based codes (TOTP) are supported.",
+    "vault_credential_read_only": "This code cannot be changed from here.",
+    "vault_credential_label_read_only": "The name of this code cannot be changed from here.",
+    "device_is_this_device": "To remove this computer, disconnect it instead.",
+    "device_not_found": "This computer is no longer connected.",
+    "desktop_transport_key_required": "Please reconnect this computer to your account.",
+    "desktop_transport_token_stale": "Please reconnect this computer to your account.",
+    "analytics_send_failed": "Usage statistics could not be sent.",
+    "config_fetch_failed": "The server settings could not be loaded.",
+    "config_skipped": "Another action is still running. Please try again in a moment.",
+    "cancelled": "The action stopped because the app was locked.",
+    "account_suspended": "Your account is not active right now.",
+    "organization_suspended": "Your organization is not active right now.",
+    "task_failed": "Something went wrong. Please try again.",
+    "crash_upload_failed": "The crash report could not be sent."
+  },
+  "disconnect": {
+    "title": "Disconnect account",
+    "intro": "This computer will stop syncing with your account. Other computers stay connected.",
+    "deleted": "{count} codes will be removed from this computer. They stay in your account.",
+    "deletedOne": "1 code will be removed from this computer. It stays in your account.",
+    "kept": "{count} codes stay on this computer.",
+    "keptOne": "1 code stays on this computer.",
+    "more": "and {count} more",
+    "pendingChanges": "{count} changes made on this computer have not reached the server yet and may be lost.",
+    "pendingChangesOne": "1 change made on this computer has not reached the server yet and may be lost.",
+    "changed": "Your codes changed while this window was open. Review the list again before you disconnect.",
+    "confirm": "Disconnect",
+    "unnamed": "Code without a name"
+  },
+  "devices": {
+    "title": "Connected computers",
+    "lastSeen": "Last seen {time}",
+    "version": "Version {version}",
+    "unnamed": "Computer without a name",
+    "thisDevice": "This computer",
+    "remove": "Remove",
+    "removeConfirm": "Remove {name} from your account? It will stop syncing, and the codes from your account will be removed from it the next time it connects.",
+    "removed": "The computer was removed",
+    "none": "No computers are connected"
   }
 }
