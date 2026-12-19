@@ -1,12 +1,11 @@
 [package]
 name = "shesh_desktop"
 version = "0.2.0"
-description = "Code Shesh desktop — offline-first TOTP authenticator with an encrypted local vault"
+description = "Code Shesh desktop: offline-first TOTP authenticator with an encrypted local vault"
 authors = ["Shesh"]
 edition = "2021"
-# Raised from 1.77 by aes-gcm 0.11 (and its aead/crypto-common 0.2 stack), then
-# from 1.85 by zip 9 (issue #566).
-rust-version = "1.88"
+# The core's own minimum (uuid 1.29).
+rust-version = "1.89"
 
 [lib]
 name = "shesh_desktop"
@@ -17,9 +16,8 @@ name = "shesh_desktop"
 path = "src/main.rs"
 
 [features]
-# The GUI (Tauri) is enabled by default. Core-only builds/tests use
-# `--no-default-features`, which compiles just the pure vault/totp/paths code
-# with no webview toolchain required.
+# The GUI (Tauri) is enabled by default. `--no-default-features` compiles just
+# the install, path and self-update code with no webview toolchain required.
 default = ["tauri-app"]
 tauri-app = [
     "dep:tauri",
@@ -40,34 +38,14 @@ tauri-app = [
 ]
 
 [dependencies]
-# --- crypto / vault ---
-argon2 = "0.6"
-aes-gcm = "0.11"
-# scrypt is the KDF the Aegis Authenticator encrypted vault format specifies for
-# a password slot (N=32768, r=8, p=1), and nothing already in the tree computes
-# it: Argon2id is the vault's own KDF and is not interchangeable here, because
-# the file has to be readable by Aegis, 2FAS and Ente. `default-features = false`
-# drops the PHC-string helpers; only the raw `scrypt::scrypt` function is used.
-scrypt = { version = "0.12", default-features = false }
-zeroize = "1"
-rand = "0.8"
-# --- encrypted sync transport (see src/transport.rs) ---
-# P-256 ECDH + HKDF-SHA256, matching the server's `p256-hkdf-sha256-aes256gcm`
-# envelope (the same suite the browser extension speaks through WebCrypto).
-# Always compiled so the whole seal/open path is unit-tested headless.
-p256 = { version = "0.14", default-features = false, features = ["ecdh", "std"] }
-hkdf = "0.13"
-# --- encoding / serialization ---
+# The shared engine of the Code Shesh apps: vault, one-time codes, import and
+# export, signed organization policy, account sync and usage analytics. Pinned
+# to a reviewed commit; moving the pin is a deliberate change.
+shesh-core = { git = "https://github.com/CodeShesh/core", rev = "59d140f3ef44f0b4a65c808bee5b80c2a8d76ecc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 data-encoding = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
-# --- TOTP ---
-hmac = "0.13"
-sha1 = "0.11"
-sha2 = "0.11"
-# --- errors / paths ---
-thiserror = "2"
 dirs = "7"
 # --- self-update (portable mode) ---
 # Minisign verification of the downloaded artifact against the embedded pubkey,
@@ -77,13 +55,6 @@ dirs = "7"
 # Archive / the packaging script produce.
 minisign-verify = "0.3"
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
-# --- signed organization policy (see src/policy.rs) ---
-# Raw Ed25519, NOT minisign: the same signed blob must also be verified by the
-# browser extension in plain JavaScript, where minisign's envelope and BLAKE2b
-# prehash are unavailable. One blob format for both clients beats two. Always
-# compiled (never optional) so the whole verification path is unit tested
-# headless under `--no-default-features`.
-ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # --- GUI (optional; enabled by the `tauri-app` feature) ---
 # `tray-icon` powers the system-tray menu (Wave F); `image-png` lets Tauri load
 # the bundled PNG app icon for the tray at runtime.
@@ -95,17 +66,6 @@ tauri-plugin-single-instance = { version = "2", optional = true }
 tauri-plugin-window-state = { version = "2", optional = true }
 # Native clipboard access for the 30s auto-clear command (and clipboard QR image).
 arboard = { version = "3", features = ["image-data"], optional = true }
-# --- QR decode (pure, always compiled so the roundtrip test runs headless) ---
-# Trim `image` to the raster formats a user might feed as a QR screenshot/photo;
-# the heavy AVIF/HDR codecs are not needed and bloat the build.
-image = { version = "0.25", default-features = false, features = [
-    "png",
-    "jpeg",
-    "webp",
-    "bmp",
-    "gif",
-] }
-rqrr = "0.11"
 # --- screen capture for "scan QR from screen" (GUI only) ---
 xcap = { version = "0.9", optional = true }
 # Native file-open dialog for "pick an image" (GUI only).
@@ -138,12 +98,17 @@ sys-locale = { version = "0.3", optional = true }
 # Human-readable OS version ("Windows 11 (build 26100)") for the device info sent
 # with an account link and for crash reports (GUI only).
 os_info = { version = "3", default-features = false, optional = true }
-# HTTP client for account sync + link flow (GUI only). Blocking is fine because
-# the desktop commands are synchronous `fn`s that Tauri runs off the async runtime.
+# The HTTP client behind the core's `Http` trait and the crash upload (GUI only).
+# Blocking is fine because every call runs off the async runtime. The roots are
+# the bundled Mozilla set plus the Windows certificate store: Windows adds a root
+# to its store only when something first asks for it, so the store alone can
+# lack the root the server's certificate chains to, while the store still covers
+# a network that inspects TLS. The proxy is the system proxy.
 reqwest = { version = "0.12", default-features = false, features = [
     "blocking",
-    "json",
-    "rustls-tls",
+    "rustls-tls-webpki-roots",
+    "rustls-tls-native-roots",
+    "system-proxy",
 ], optional = true }
 
 # Win32 bits auto-type needs: remember the window that was in the foreground
@@ -170,27 +135,22 @@ tauri-build = { version = "2", optional = true , features = [] }
 # The signer tauri-cli uses. Tests sign their update fixtures with a one-time
 # key, so no tracked file carries a signature made with the real updater key.
 minisign = "=0.10.0"
-qrcode = "0.15.0"
 tempfile = "3"
 
-# scrypt is meant to be expensive, and an UNOPTIMIZED scrypt is expensive enough
-# to be felt: one derivation at the Aegis parameters takes about three seconds in
-# a debug build against a fraction of that optimized, and `cargo test` derives a
-# key several times. Only the KDF's own crates are raised, so the crate under
-# test is still built (and debuggable) at the usual dev settings.
-[profile.dev.package.scrypt]
+# The vault's Argon2id is meant to be expensive, and an unoptimized Argon2id
+# takes seconds per derivation, so the tests that open a vault raise only the
+# KDF's own crates. The crate under test keeps the usual dev settings.
+[profile.dev.package.argon2]
 opt-level = 3
-[profile.dev.package.salsa20]
-opt-level = 3
-[profile.dev.package.pbkdf2]
-opt-level = 3
-[profile.dev.package.sha2]
+[profile.dev.package.blake2]
 opt-level = 3
 
-# Optimize the shipped binary: smaller size, single codegen unit, no unwind.
+# Optimize the shipped binary: smaller size, single codegen unit. Unwinding,
+# not abort: a panic in a command that runs off the main thread fails that
+# command instead of ending the app, as the core's host contract requires.
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+panic = "unwind"

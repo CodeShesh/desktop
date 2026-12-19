@@ -36,7 +36,31 @@
 
 ## [Unreleased]
 ### he
+- בהפעלה הראשונה יוצרים קודם את הכספת, ורק אחר כך מחברים את החשבון.
+- בזמן ההמתנה לאישור החיבור באתר אפשר לפתוח שוב את דף האישור או לבטל. גם חיבור מחדש מחכה לאישור באותו מסך.
+- לפני ניתוק החשבון מוצג אילו קודים יימחקו מהמחשב ואילו יישארו בו.
+- בלשונית החשבון מופיעה רשימת המכשירים המחוברים, ואפשר להסיר ממנה מכשיר אחר.
+- שינוי בקוד שהשרת סירב לקבל מסומן בקוד, עם הסיבה.
+- כשהשרת כבר לא מכיר את החשבון בחיבור מחדש, האפליקציה מציעה לנתק ולהתחבר שוב, או להיעזר במנהל הארגון.
+- ייבוא מדלג על קודי HOTP ו-Steam ואומר כמה קודים דילג.
+- מגבלת הקודים בחשבון סופרת רק את הקודים שלכם, בלי הקודים המשותפים של הארגון.
+- קודים משותפים של הארגון מופיעים אחרי הסנכרון הראשון שאחרי העדכון.
+- מי שכיבה את איסוף נתוני השימוש נשאר עם האיסוף כבוי גם אחרי העדכון.
+- ההגדרות של נתוני השימוש ושל דוחות הקריסה אומרות עכשיו שהם כוללים מזהה אקראי של ההתקנה, ונתוני השימוש נשלחים רק אחרי פתיחת הכספת.
+- הסרת קודים מטלפון שמקבל את כל הקודים משאירה בו את שאר הקודים בחשבון, גם קודים שלא נמצאים במחשב הזה.
 ### en
+- On first run you create the vault first, and connect the account after that.
+- While the connection waits for approval on the website, you can open the approval page again or cancel. A reconnect waits on the same screen.
+- Before you disconnect the account, the app shows which codes will be removed from this computer and which will stay.
+- The Account tab lists the connected devices, and you can remove another device from it.
+- A change to a code that the server refused is marked on the code, with the reason.
+- When the server no longer knows the account on a reconnect, the app offers to disconnect and connect again, or to ask the organization admin.
+- Import skips HOTP and Steam codes and says how many it skipped.
+- The account's code limit counts only your own codes, not the organization's shared codes.
+- The organization's shared codes appear after the first sync that follows this update.
+- If you turned usage statistics off, they stay off after this update.
+- The usage data and crash report settings now say they include a random ID for this installation, and usage data is sent only after the vault is unlocked.
+- Removing codes from a phone that receives all codes keeps the account's other codes on it, including codes that are not on this computer.
 
 ## [0.2.0] - 2026-12-17
 ### he

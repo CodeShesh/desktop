@@ -814,6 +814,7 @@ mod tests {
         assert!(script.contains(r#"del "%~f0""#));
     }
 
+    #[cfg(windows)]
     #[test]
     fn log_paths_sit_next_to_the_exe() {
         assert_eq!(
@@ -826,6 +827,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn log_path_falls_back_to_the_data_dir_when_the_exe_dir_is_unwritable() {
         let tmp = tempfile::tempdir().unwrap();
