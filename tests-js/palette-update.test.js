@@ -122,6 +122,16 @@ async function run() {
   const back = await view();
   check(back.rows === 1 && back.digits === "123 456" && back.message === null, "the codes come back once the update is no longer required", back);
 
+  const synced = await page.evaluate(async () => {
+    window.__refusals.codes_now = "app_update_required";
+    await window.__listeners["account-state"]();
+    const out = { rows: document.querySelectorAll(".pal-row").length, cached: Object.keys(codeMap).length };
+    delete window.__refusals.codes_now;
+    await pollCodes();
+    return out;
+  });
+  check(synced.rows === 0 && synced.cached === 0, "a sync that brings an update requirement clears the open window at once", synced);
+
   const hidden = await page.evaluate(() => {
     hidePalette();
     const digits = document.querySelector(".pal-row [data-code]");

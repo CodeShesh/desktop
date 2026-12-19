@@ -3693,6 +3693,7 @@ async function confirmDisconnect() {
   if (session !== disconnectSession) return;
   setLoading($("disconnect-confirm"), false);
   $("disconnect-cancel").disabled = false;
+  if (!linkState.linked && TAB_SCREENS[currentScreen] && currentScreen !== "main") showScreen("main");
   if (failure !== null) {
     showError("disconnect-error", te(String(failure)));
     return;
@@ -3704,7 +3705,6 @@ async function confirmDisconnect() {
   const thenConnect = disconnectThenConnect;
   closeDisconnect();
   if (thenConnect) openConnect("main", relinkServer);
-  else if (TAB_SCREENS[currentScreen] && currentScreen !== "main") showScreen("main");
   if (outcome.server_unreachable) openAlert(t("settings.disconnectedOffline"));
 }
 

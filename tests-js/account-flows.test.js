@@ -372,6 +372,31 @@ async function run() {
     wallDisconnect
   );
 
+  const failedSave = await page.evaluate(async (required) => {
+    window.__answers.policy_status = required;
+    window.__answers.link_status = { linked: true, server_url: "https://account.example.test" };
+    window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: true, server_url: "https://account.example.test" } });
+    await refreshOrgPolicy();
+    showScreen("phones");
+    document.getElementById("policy-update-disconnect").click();
+    await new Promise((r) => setTimeout(r, 50));
+    window.__refusals.disconnect = () => "io_error";
+    window.__answers.link_status = { linked: false };
+    await confirmDisconnect();
+    delete window.__refusals.disconnect;
+    const out = {
+      screen: currentScreen,
+      error: !document.getElementById("disconnect-error").classList.contains("hidden"),
+    };
+    closeDisconnect();
+    return out;
+  }, UPDATE_REQUIRED);
+  check(
+    failedSave.screen === "main" && failedSave.error,
+    "a disconnect that fails to save after unlinking leaves the app on the main screen with the error",
+    failedSave
+  );
+
   const wallLock = await page.evaluate(async (required) => {
     window.__answers.policy_status = required;
     window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: false } });

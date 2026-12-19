@@ -399,8 +399,11 @@ async function wireOpenEvent() {
     const ev = window.__TAURI__ && window.__TAURI__.event;
     if (!ev || !ev.listen) return;
     await ev.listen("palette-open", () => onPaletteOpen());
-    await ev.listen("account-state", () => {
-      if (!locked) loadData();
+    await ev.listen("account-state", async () => {
+      if (locked) return;
+      codeMap = {};
+      await loadData();
+      await pollCodes();
     });
     await ev.listen("autotype-done", (e) => {
       const code = e && e.payload && e.payload.code;
