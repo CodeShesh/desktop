@@ -41,7 +41,8 @@
 - לפני ניתוק החשבון מוצג אילו קודים יימחקו מהמחשב ואילו יישארו בו.
 - בלשונית החשבון מופיעה רשימת המכשירים המחוברים, ואפשר להסיר ממנה מכשיר אחר.
 - שינוי בקוד שהשרת סירב לקבל מסומן בקוד, עם הסיבה.
-- כשהשרת כבר לא מכיר את החשבון בחיבור מחדש, האפליקציה מציעה לנתק ולהתחבר שוב, או להיעזר במנהל הארגון.
+- כשהשרת כבר לא מכיר את החשבון בחיבור מחדש, האפליקציה מציעה לנתק ולהתחבר שוב.
+- מדיניות של ארגון כבר לא מונעת לנתק את המחשב הזה מהחשבון.
 - ייבוא מדלג על קודי HOTP ו-Steam ואומר כמה קודים דילג.
 - מגבלת הקודים בחשבון סופרת רק את הקודים שלכם, בלי הקודים המשותפים של הארגון.
 - קודים משותפים של הארגון מופיעים אחרי הסנכרון הראשון שאחרי העדכון.
@@ -54,7 +55,8 @@
 - Before you disconnect the account, the app shows which codes will be removed from this computer and which will stay.
 - The Account tab lists the connected devices, and you can remove another device from it.
 - A change to a code that the server refused is marked on the code, with the reason.
-- When the server no longer knows the account on a reconnect, the app offers to disconnect and connect again, or to ask the organization admin.
+- When the server no longer knows the account on a reconnect, the app offers to disconnect and connect again.
+- An organization's policy no longer stops you from disconnecting this computer.
 - Import skips HOTP and Steam codes and says how many it skipped.
 - The account's code limit counts only your own codes, not the organization's shared codes.
 - The organization's shared codes appear after the first sync that follows this update.

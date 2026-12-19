@@ -312,14 +312,6 @@ function applyOrgPolicy() {
   if (exportBtn) exportBtn.classList.toggle("hidden", managed && !!orgPolicy.forbid_export);
   if (exportNote) exportNote.classList.toggle("hidden", !(managed && orgPolicy.forbid_export));
 
-  const lockedLink = managed && !!orgPolicy.require_account_link;
-  ["disconnect-btn", "account-disconnect-btn"].forEach((id) => {
-    const el = $(id);
-    if (el) el.classList.toggle("hidden", lockedLink);
-  });
-  const linkNote = $("account-link-policy-note");
-  if (linkNote) linkNote.classList.toggle("hidden", !lockedLink);
-
   renderAutoLockOptions();
   renderPolicyUpdateWall();
   renderServerCheckWall();
@@ -3032,10 +3024,6 @@ async function onConnectApproved(res) {
 }
 
 function offerRelinkByDisconnect() {
-  if (orgPolicy.managed && orgPolicy.require_account_link) {
-    openAlert(t("sync.relinkUnknownAskAdmin"));
-    return;
-  }
   openConfirm(t("sync.relinkUnknownAccount"), () => openDisconnect({ thenConnect: true }), {
     label: t("sync.relinkDisconnectAndConnect"),
     primary: true,

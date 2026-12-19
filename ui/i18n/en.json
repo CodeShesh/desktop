@@ -135,8 +135,7 @@
     "connectHint": "Connect a Code Shesh account and sync your codes",
     "error": "Sync error",
     "relinkUnknownAccount": "This computer was connected by an older version of the app, so it cannot reconnect to your account directly. Disconnect it and connect again. The codes in your account come back with the first sync.",
-    "relinkDisconnectAndConnect": "Disconnect and connect",
-    "relinkUnknownAskAdmin": "This computer was connected by an older version of the app, so it cannot reconnect to your account directly. Your organization does not allow disconnecting it, so please ask whoever manages your organization for help."
+    "relinkDisconnectAndConnect": "Disconnect and connect"
   },
   "codes": {
     "title": "My Codes",
@@ -406,7 +405,6 @@
     "autoLockCeiling": "Your organization requires the vault to lock after {minutes} minutes at most.",
     "autoLockClamped": "Your organization limits auto-lock to {minutes} minutes.",
     "exportForbidden": "Your organization does not allow exporting codes from this device.",
-    "accountLinkRequired": "Your organization requires this computer to stay connected to the account, so it cannot be disconnected here.",
     "updateTitle": "Update required",
     "updateText": "Your organization requires a newer version of the app. Update to keep using it on this computer.",
     "updateVersions": "Current {current} · required {version}",
@@ -648,7 +646,6 @@
     "export_password_too_short": "The file password needs at least 8 characters",
     "import_password_required": "This backup is encrypted. Enter the password it was created with",
     "export_forbidden_by_org": "Your organization does not allow exporting codes from this device.",
-    "account_link_required_by_org": "Your organization requires this computer to stay connected to the account.",
     "app_update_required": "Your organization requires a newer version of the app.",
     "server_check_required_by_org": "Your organization allows this app to be used only while it can reach the server. Connect to the internet and try again.",
     "account_access_denied": "The server says this account cannot be used at the moment. Please speak to whoever manages your organization.",
