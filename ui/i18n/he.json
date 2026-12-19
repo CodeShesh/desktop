@@ -682,6 +682,7 @@
     "desktop_transport_key_required": "חברו מחדש את המחשב הזה לחשבון שלכם.",
     "desktop_transport_token_stale": "חברו מחדש את המחשב הזה לחשבון שלכם.",
     "analytics_send_failed": "לא הצלחנו לשלוח את סטטיסטיקות השימוש.",
+    "analytics_rejected": "שירות סטטיסטיקות השימוש לא קיבל את הנתונים.",
     "config_fetch_failed": "לא הצלחנו לטעון את הגדרות השרת.",
     "config_skipped": "פעולה אחרת עדיין רצה. נסו שוב בעוד רגע.",
     "cancelled": "הפעולה נעצרה כי התוכנה ננעלה.",

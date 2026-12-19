@@ -682,6 +682,7 @@
     "desktop_transport_key_required": "Please reconnect this computer to your account.",
     "desktop_transport_token_stale": "Please reconnect this computer to your account.",
     "analytics_send_failed": "Usage statistics could not be sent.",
+    "analytics_rejected": "The usage statistics service did not accept the statistics.",
     "config_fetch_failed": "The server settings could not be loaded.",
     "config_skipped": "Another action is still running. Please try again in a moment.",
     "cancelled": "The action stopped because the app was locked.",
