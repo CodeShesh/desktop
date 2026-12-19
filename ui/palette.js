@@ -15,6 +15,7 @@ function applyLang() {
 
 let credentials = [];
 let codeMap = {};
+let updateBlocked = false;
 let results = [];
 let selected = 0;
 let pollTimer = null;
@@ -86,6 +87,10 @@ async function pollCodes() {
     const list = await invoke("codes_now");
     codeMap = {};
     for (const c of list) codeMap[c.id] = c;
+    if (updateBlocked) {
+      updateBlocked = false;
+      await loadData();
+    }
     const shown = credentials.filter((c) => codeMap[c.id]);
     if (shown.length !== credentials.length) {
       credentials = shown;
@@ -93,6 +98,10 @@ async function pollCodes() {
     }
     updateRowCodes();
   } catch (e) {
+    if (String(e) !== "app_update_required") return;
+    updateBlocked = true;
+    codeMap = {};
+    renderResults();
   }
 }
 function startPolling() {
@@ -123,7 +132,7 @@ function filterCreds() {
 }
 
 function renderResults() {
-  results = filterCreds();
+  results = updateBlocked ? [] : filterCreds();
   if (selected >= results.length) selected = Math.max(0, results.length - 1);
   const wrap = $("pal-results");
   const empty = $("pal-empty");
@@ -131,7 +140,8 @@ function renderResults() {
   if (results.length === 0) {
     wrap.innerHTML = "";
     empty.classList.remove("hidden");
-    empty.textContent = credentials.length === 0 ? t("palette.empty") : t("palette.noResults");
+    if (updateBlocked) empty.textContent = t("errors.app_update_required");
+    else empty.textContent = credentials.length === 0 ? t("palette.empty") : t("palette.noResults");
     return;
   }
   empty.classList.add("hidden");
@@ -302,7 +312,7 @@ async function copySelected() {
 
 async function runAutoType(copy) {
   const c = selectedCred();
-  if (!c) return;
+  if (!c || !codeMap[c.id]) return;
   await refreshTarget();
   if (!willType()) {
     copySelected();
@@ -404,6 +414,7 @@ async function onPaletteOpen() {
   $("pal-search").value = "";
   syncClearBtn();
   selected = 0;
+  codeMap = {};
   await refreshTarget();
   await refreshStatus();
   renderResults();

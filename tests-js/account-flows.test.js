@@ -290,6 +290,111 @@ async function run() {
     managedRelink
   );
 
+  const UPDATE_REQUIRED = { locked: false, managed: false, update_required: true, codes_locked: false, min_app_version: "9.0.0", current_version: "0.2.0" };
+  const NO_UPDATE = { locked: false, managed: false, update_required: false, codes_locked: false };
+
+  const wall = await page.evaluate(async (required, localId) => {
+    const shown = (id) => !document.getElementById(id).classList.contains("hidden");
+    const locks = () => window.__calls.filter((x) => x.cmd === "vault_lock").length;
+    closeDisconnect();
+    window.__answers.link_status = { linked: true, server_url: "https://account.example.test" };
+    window.__answers.policy_status = required;
+    window.__csInternals.setState({
+      vaultUnlocked: true,
+      linkState: { linked: true, server_url: "https://account.example.test" },
+      credentials: [{ id: localId, label: "GitHub", account: "demo", folder_ids: [], collection_ids: [], is_shared: false }],
+    });
+    showScreen("phones");
+    const locksBefore = locks();
+    await refreshOrgPolicy();
+    const out = { wall: policyWallOpen(), locked: locks() > locksBefore, screen: currentScreen };
+
+    showError("policy-update-error", "install failed");
+    await refreshOrgPolicy();
+    out.errorKept = shown("policy-update-error");
+
+    document.getElementById("policy-update-disconnect").click();
+    await new Promise((r) => setTimeout(r, 50));
+    out.confirmOpen = shown("disconnect-modal");
+    out.confirmAbove =
+      Number(getComputedStyle(document.getElementById("disconnect-modal")).zIndex) >
+      Number(getComputedStyle(document.getElementById("policy-update-modal")).zIndex);
+
+    document.getElementById("search-input").value = "git";
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    out.escapeClosed = !shown("disconnect-modal") && policyWallOpen();
+    out.searchKept = document.getElementById("search-input").value === "git";
+    document.getElementById("search-input").value = "";
+    return out;
+  }, UPDATE_REQUIRED, LOCAL_CODE_ID);
+  check(wall.wall && !wall.locked, "an update requirement shows the wall without locking the vault", wall);
+  check(wall.errorKept, "a policy refresh keeps an error shown on the update wall", wall);
+  check(wall.confirmOpen && wall.confirmAbove, "the update wall's disconnect opens the confirmation above it", wall);
+  check(wall.escapeClosed && wall.searchKept, "escape closes the disconnect confirmation and leaves the wall", wall);
+
+  const wallDisconnect = await page.evaluate(async (noUpdate) => {
+    document.getElementById("policy-update-disconnect").click();
+    await new Promise((r) => setTimeout(r, 50));
+    window.__answers.disconnect = { outcome: "disconnected", server_unreachable: false };
+    window.__answers.link_status = { linked: false };
+    window.__answers.policy_status = noUpdate;
+    await confirmDisconnect();
+    return {
+      wall: policyWallOpen(),
+      confirmOpen: !document.getElementById("disconnect-modal").classList.contains("hidden"),
+      screen: currentScreen,
+    };
+  }, NO_UPDATE);
+  check(
+    !wallDisconnect.wall && !wallDisconnect.confirmOpen && wallDisconnect.screen === "main",
+    "a disconnect from the update wall closes it and lands on the main screen",
+    wallDisconnect
+  );
+
+  const wallLock = await page.evaluate(async (required) => {
+    window.__answers.policy_status = required;
+    window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: false } });
+    await refreshOrgPolicy();
+    const before = policyWallOpen();
+    await lockNow();
+    const whileLocked = { wall: policyWallOpen(), screen: currentScreen };
+    await afterUnlock();
+    return { before, whileLocked, after: policyWallOpen() };
+  }, UPDATE_REQUIRED);
+  check(
+    wallLock.before && !wallLock.whileLocked.wall && wallLock.whileLocked.screen === "unlock" && wallLock.after,
+    "a lock under the update wall shows the unlock screen and the wall returns after unlocking",
+    wallLock
+  );
+
+  const wallCodes = await page.evaluate(async (noUpdate, required, localId) => {
+    window.__answers.policy_status = noUpdate;
+    await refreshOrgPolicy();
+    window.__csInternals.setState({
+      vaultUnlocked: true,
+      credentials: [{ id: localId, label: "GitHub", account: "demo", folder_ids: [], collection_ids: [], is_shared: false }],
+    });
+    showScreen("main");
+    renderCodes();
+    const before = !document.getElementById("codes-list").classList.contains("hidden");
+    window.__answers.policy_status = required;
+    window.__refusals.codes_now = () => "app_update_required";
+    await pollCodes();
+    stopPolling();
+    delete window.__refusals.codes_now;
+    return {
+      before,
+      after: !document.getElementById("codes-list").classList.contains("hidden"),
+      cached: Object.keys(codeMap).length,
+      wall: policyWallOpen(),
+    };
+  }, NO_UPDATE, UPDATE_REQUIRED, LOCAL_CODE_ID);
+  check(
+    wallCodes.before && !wallCodes.after && wallCodes.cached === 0 && wallCodes.wall,
+    "codes refused for an update hide the code list and bring up the wall",
+    wallCodes
+  );
+
   await browser.close();
   server.close();
   if (failures.length) {

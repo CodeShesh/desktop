@@ -416,11 +416,12 @@ function renderAutoLockOptions() {
 function renderPolicyUpdateWall() {
   const modal = $("policy-update-modal");
   if (!modal) return;
-  const blocked = !!orgPolicy.update_required;
+  const blocked = vaultUnlocked && !!orgPolicy.update_required;
   if (!blocked) {
     modal.classList.add("hidden");
     return;
   }
+  const opening = modal.classList.contains("hidden");
   const floor = orgPolicy.min_app_version || "";
   const versions = $("policy-update-versions");
   if (versions) {
@@ -438,10 +439,11 @@ function renderPolicyUpdateWall() {
       : "";
     org.classList.toggle("hidden", !orgPolicy.org_name);
   }
-  hideError("policy-update-error");
-  $("policy-update-progress").classList.add("hidden");
+  if (opening) {
+    hideError("policy-update-error");
+    $("policy-update-progress").classList.add("hidden");
+  }
   modal.classList.remove("hidden");
-  if (vaultUnlocked) lockNow();
 }
 
 function policyWallOpen() {
@@ -495,6 +497,7 @@ function resetAutoLock() {
 async function lockNow() {
   clearTimeout(autoLockTimer);
   vaultUnlocked = false;
+  renderPolicyUpdateWall();
   cancelQueuedSync();
   connectPoller.stop();
   closeDisconnect();
@@ -576,6 +579,10 @@ async function pollCodes() {
     for (const c of list) codeMap[c.id] = c;
     updateCodeCards();
   } catch (e) {
+    if (String(e) !== "app_update_required") return;
+    codeMap = {};
+    if (!orgPolicy.update_required) await refreshOrgPolicy();
+    renderCodes();
   }
 }
 
@@ -961,7 +968,7 @@ function renderCodes() {
 
   renderServerCheckWall();
 
-  if (orgPolicy.codes_locked) {
+  if (orgPolicy.codes_locked || orgPolicy.update_required) {
     list.innerHTML = "";
     list.classList.add("hidden");
     empty.classList.add("hidden");
@@ -3695,7 +3702,7 @@ async function confirmDisconnect() {
   const thenConnect = disconnectThenConnect;
   closeDisconnect();
   if (thenConnect) openConnect("main", relinkServer);
-  else if (currentScreen === "account") showScreen("main");
+  else if (TAB_SCREENS[currentScreen] && currentScreen !== "main") showScreen("main");
   if (outcome.server_unreachable) openAlert(t("settings.disconnectedOffline"));
 }
 
@@ -4219,7 +4226,7 @@ function renderUpdateProgress(payload) {
 
 function setUpdateButtonsBusy(busy) {
   ["update-now-btn", "update-banner-now", "update-banner-dismiss", "forced-now", "forced-skip",
-   "policy-update-now", "update-check-btn"].forEach((id) => {
+   "policy-update-now", "policy-update-disconnect", "update-check-btn"].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = busy;
   });
@@ -4915,7 +4922,6 @@ async function afterUnlock() {
   sendAnalyticsAfterUnlock();
   await loadAutoLock();
   await refreshOrgPolicy();
-  if (policyWallOpen()) return;
   await loadData();
   showScreen("main");
   resetAutoLock();
@@ -5063,6 +5069,7 @@ function wire() {
     invoke("quit_app").catch(() => window.close());
   });
   $("policy-update-now").addEventListener("click", updateFromPolicyWall);
+  $("policy-update-disconnect").addEventListener("click", () => openDisconnect());
   $("policy-update-quit").addEventListener("click", () => {
     invoke("quit_app").catch(() => window.close());
   });
@@ -5345,6 +5352,11 @@ function wirePwToggle(btnId, inputId) {
 function wireGlobalKeys() {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (!$("disconnect-modal").classList.contains("hidden")) {
+        e.preventDefault();
+        if (!$("disconnect-cancel").disabled) closeDisconnect();
+        return;
+      }
       if (forcedModalOpen() || policyWallOpen()) { e.preventDefault(); return; }
       if (contextMenuOpen()) return;
       if (selectMode && !document.querySelector(".modal-overlay:not(.hidden)")) {

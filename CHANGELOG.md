@@ -43,6 +43,7 @@
 - שינוי בקוד שהשרת סירב לקבל מסומן בקוד, עם הסיבה.
 - כשהשרת כבר לא מכיר את החשבון בחיבור מחדש, האפליקציה מציעה לנתק ולהתחבר שוב.
 - מדיניות של ארגון כבר לא מונעת לנתק את המחשב הזה מהחשבון.
+- כשהארגון מחייב גרסה חדשה יותר, מסך העדכון מציע גם לנתק את המחשב הזה מהחשבון.
 - ייבוא מדלג על קודי HOTP ו-Steam ואומר כמה קודים דילג.
 - מגבלת הקודים בחשבון סופרת רק את הקודים שלכם, בלי הקודים המשותפים של הארגון.
 - קודים משותפים של הארגון מופיעים אחרי הסנכרון הראשון שאחרי העדכון.
@@ -57,6 +58,7 @@
 - A change to a code that the server refused is marked on the code, with the reason.
 - When the server no longer knows the account on a reconnect, the app offers to disconnect and connect again.
 - An organization's policy no longer stops you from disconnecting this computer.
+- When your organization requires a newer version, the update screen also offers to disconnect this computer from the account.
 - Import skips HOTP and Steam codes and says how many it skipped.
 - The account's code limit counts only your own codes, not the organization's shared codes.
 - The organization's shared codes appear after the first sync that follows this update.
