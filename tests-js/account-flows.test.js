@@ -261,6 +261,35 @@ async function run() {
     suspended
   );
 
+  const managedDisconnect = await page.evaluate(() => {
+    orgPolicy = { locked: false, managed: true, update_required: false, codes_locked: false, require_account_link: true, org_name: "Example" };
+    applyOrgPolicy();
+    const shown = (id) => !document.getElementById(id).classList.contains("hidden");
+    const note = document.getElementById("account-link-policy-note");
+    return {
+      buttons: shown("disconnect-btn") && shown("account-disconnect-btn"),
+      note: note !== null && shown("account-link-policy-note"),
+    };
+  });
+  check(
+    managedDisconnect.buttons && !managedDisconnect.note,
+    "an organization policy does not hide the disconnect buttons",
+    managedDisconnect
+  );
+
+  const managedRelink = await page.evaluate(() => {
+    orgPolicy = { locked: false, managed: true, update_required: false, codes_locked: false, require_account_link: true, org_name: "Example" };
+    offerRelinkByDisconnect();
+    const offered = confirmCb !== null;
+    const text = document.getElementById("confirm-text").textContent;
+    return { offered, text, expected: t("sync.relinkUnknownAccount") };
+  });
+  check(
+    managedRelink.offered && managedRelink.text === managedRelink.expected,
+    "an unknown account in a managed vault is offered disconnect and connect",
+    managedRelink
+  );
+
   await browser.close();
   server.close();
   if (failures.length) {
