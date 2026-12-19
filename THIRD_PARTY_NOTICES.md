@@ -29,7 +29,7 @@ The import screen names other authenticator apps (Google Authenticator, Aegis, E
 
 ## Rust crates
 
-The Windows build links 400 crates from crates.io (the list below, from `cargo metadata --filter-platform x86_64-pc-windows-msvc` over `src-tauri/Cargo.lock`). The full lockfile, which also covers other platforms and build-only tools, holds 680. Each crate keeps its own licence; the licence texts ship with each crate's source on crates.io.
+The Windows build links 401 crates from crates.io (the list below, from `cargo metadata --filter-platform x86_64-pc-windows-msvc` over `src-tauri/Cargo.lock`). The full lockfile, which also covers other platforms and build-only tools, holds 681. Each crate keeps its own licence; the licence texts ship with each crate's source on crates.io.
 
 Licences, as each crate declares them:
 
@@ -61,6 +61,7 @@ Licences, as each crate declares them:
 | 1 | `(MIT OR Apache-2.0) AND ISC` |
 | 1 | `Apache-2.0 OR BSL-1.0` |
 | 1 | `(MIT OR Apache-2.0) AND Unicode-3.0` |
+| 1 | `CDLA-Permissive-2.0` |
 
 No crate in the lockfile is available only under the GPL, LGPL or AGPL. Where a crate offers a choice that includes the LGPL, a permissive option is also offered and applies.
 
@@ -412,6 +413,7 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `want` | 0.3.1 | `MIT` | https://github.com/seanmonstar/want |
 | `web-time` | 1.1.0 | `MIT OR Apache-2.0` | https://github.com/daxpedda/web-time |
 | `web_atoms` | 0.2.5 | `MIT OR Apache-2.0` | https://github.com/servo/html5ever |
+| `webpki-roots` | 1.0.12 | `CDLA-Permissive-2.0` | https://github.com/rustls/webpki-roots |
 | `webview2-com` | 0.39.1 | `MIT` | https://github.com/wravery/webview2-rs |
 | `webview2-com-macros` | 0.8.1 | `MIT` | https://github.com/wravery/webview2-rs |
 | `webview2-com-sys` | 0.39.1 | `MIT` | https://github.com/wravery/webview2-rs |

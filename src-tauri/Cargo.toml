@@ -100,10 +100,13 @@ sys-locale = { version = "0.3", optional = true }
 os_info = { version = "3", default-features = false, optional = true }
 # The HTTP client behind the core's `Http` trait and the crash upload (GUI only).
 # Blocking is fine because every call runs off the async runtime. The roots are
-# the Windows certificate store and the proxy is the system proxy, so a network
-# that inspects TLS or needs a proxy works the way it does for the browser.
+# the bundled Mozilla set plus the Windows certificate store: Windows adds a root
+# to its store only when something first asks for it, so the store alone can
+# lack the root the server's certificate chains to, while the store still covers
+# a network that inspects TLS. The proxy is the system proxy.
 reqwest = { version = "0.12", default-features = false, features = [
     "blocking",
+    "rustls-tls-webpki-roots",
     "rustls-tls-native-roots",
     "system-proxy",
 ], optional = true }
