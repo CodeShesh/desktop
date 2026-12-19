@@ -4859,7 +4859,7 @@ dependencies = [
 [[package]]
 name = "shesh-core"
 version = "0.1.0"
-source = "git+https://github.com/CodeShesh/core?rev=6f769293fe1594f46f8c5b40107ea2998b0df5f1#6f769293fe1594f46f8c5b40107ea2998b0df5f1"
+source = "git+https://github.com/CodeShesh/core?rev=2201862e0019f608276c5150a8a8962932a9fed8#2201862e0019f608276c5150a8a8962932a9fed8"
 dependencies = [
  "aes-gcm",
  "argon2",

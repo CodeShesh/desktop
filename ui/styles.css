@@ -1667,7 +1667,7 @@ body[dir="ltr"] .settings-user-sub { text-align: left; }
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s, transform 0.25s;
-  z-index: 2000;
+  z-index: 3200;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -2998,6 +2998,7 @@ body.has-update-banner .screen.active { padding-top: 46px; }
 }
 
 .forced-overlay { z-index: 3000; }
+#disconnect-modal { z-index: 3100; }
 .forced-overlay .modal { text-align: center; }
 .forced-icon {
   width: 56px;
