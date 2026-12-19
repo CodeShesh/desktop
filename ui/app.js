@@ -969,7 +969,7 @@ function renderCodes() {
 
   renderServerCheckWall();
 
-  if (orgPolicy.managed && orgPolicy.codes_locked) {
+  if (orgPolicy.codes_locked) {
     list.innerHTML = "";
     list.classList.add("hidden");
     empty.classList.add("hidden");
@@ -2880,10 +2880,15 @@ async function linkStillPending() {
   }
 }
 
-function openConnect(returnScreen) {
+function openConnect(returnScreen, server) {
   connectReturnScreen = returnScreen;
   resetConnectScreen();
+  $("connect-server").value = server || "";
   showScreen("connect");
+}
+
+function connectActive() {
+  return vaultUnlocked && currentScreen === "connect";
 }
 
 function leaveConnect() {
@@ -2892,19 +2897,14 @@ function leaveConnect() {
   showScreen(connectReturnScreen);
 }
 
-function linkServer() {
-  if (linkState.linked) return linkState.server_url || null;
-  return connectServerValue() || null;
-}
-
 async function startConnect() {
   hideError("connect-error");
   const btn = $("connect-start");
   setLoading(btn, true);
   $("connect-back").disabled = true;
   try {
-    await invoke("link_start", { serverUrl: linkServer() });
-    if (currentScreen !== "connect") return;
+    await invoke("link_start", { serverUrl: connectServerValue() || null });
+    if (!connectActive()) return;
     showConnectWaiting(true);
     connectPoller.start();
   } catch (err) {
@@ -2916,13 +2916,15 @@ async function startConnect() {
 }
 
 function startReauth() {
-  openConnect("main");
+  openConnect("main", linkState.server_url);
   return startConnect();
 }
 
 async function showConnectFailure(err) {
-  if (currentScreen !== "connect") return;
-  if (await linkStillPending()) {
+  if (!connectActive()) return;
+  const pending = await linkStillPending();
+  if (!connectActive()) return;
+  if (pending) {
     showConnectWaiting(true);
     showError("connect-waiting-error", te(String(err)));
     connectPoller.start();
@@ -3043,7 +3045,7 @@ function offerRelinkByDisconnect() {
 async function resumePendingLink() {
   const pending = await invoke("pending_link").catch(() => null);
   if (!pending) return false;
-  openConnect("main");
+  openConnect("main", pending.server_url);
   showConnectWaiting(true);
   connectPoller.start();
   return true;
@@ -3678,6 +3680,7 @@ function showDisconnectPreview(preview, changed) {
 async function confirmDisconnect() {
   if (!disconnectPreview) return;
   const session = disconnectSession;
+  const relinkServer = linkState.server_url;
   setLoading($("disconnect-confirm"), true);
   $("disconnect-cancel").disabled = true;
   let outcome = null;
@@ -3703,7 +3706,7 @@ async function confirmDisconnect() {
   }
   const thenConnect = disconnectThenConnect;
   closeDisconnect();
-  if (thenConnect) openConnect("main");
+  if (thenConnect) openConnect("main", relinkServer);
   else if (currentScreen === "account") showScreen("main");
   if (outcome.server_unreachable) openAlert(t("settings.disconnectedOffline"));
 }

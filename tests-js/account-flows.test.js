@@ -28,7 +28,7 @@ async function run() {
     window.__hold = {};
     const answers = {
       install_id: "demo-install-id",
-      policy_status: null,
+      policy_status: { locked: false, managed: false, update_required: false, codes_locked: false },
       autolock_get: { minutes: 0 },
       codes_now: [],
       list_data: { credentials: [], folders: [], collections: [], organization_name: null },
@@ -98,11 +98,14 @@ async function run() {
     { assigned, replaced }
   );
 
-  await page.evaluate(async (phoneId, localId) => {
+  await page.evaluate(async (phoneId, serverId, localId) => {
+    window.__csInternals.setState({
+      credentials: [{ id: localId, label: "GitHub", account: "demo", server_id: serverId, folder_ids: [], collection_ids: [], is_shared: false }],
+    });
     bulkPhones = [{ id: phoneId, phone: "+972502222222", ids: null }];
     selectedIds = [localId];
     await applyBulkPhone(phoneId, "add");
-  }, PHONE_ID, LOCAL_CODE_ID);
+  }, PHONE_ID, SERVER_CODE_ID, LOCAL_CODE_ID);
   const addCalls = (await callsOf(page, "phone_assign")).slice(1);
   check(
     addCalls.length === 1 && addCalls[0].add.join(",") === LOCAL_CODE_ID,
@@ -201,6 +204,62 @@ async function run() {
     return { screen: currentScreen };
   });
   check(approved.screen === "main", "an approved link goes to the main screen before the first sync ends", approved);
+
+  const lockedWait = await page.evaluate(async () => {
+    window.__refusals.link_start = () => "network_error";
+    window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: false } });
+    let answerPending;
+    window.__hold.pending_link = new Promise((_, reject) => { answerPending = reject; });
+    window.__hold.vault_lock = new Promise(() => {});
+    openConnect("main");
+    const started = startConnect();
+    await new Promise((r) => setTimeout(r, 50));
+    lockNow();
+    answerPending("locked");
+    await started;
+    const before = window.__calls.filter((x) => x.cmd === "link_poll").length;
+    await new Promise((r) => setTimeout(r, CONNECT_POLL_MS + 800));
+    delete window.__hold.pending_link;
+    delete window.__hold.vault_lock;
+    return { polls: window.__calls.filter((x) => x.cmd === "link_poll").length - before };
+  });
+  check(lockedWait.polls === 0, "a lock while a failed link start is checked leaves nothing polling", lockedWait);
+
+  const relink = await page.evaluate(async () => {
+    delete window.__refusals.link_start;
+    delete window.__hold.disconnect;
+    window.__answers.disconnect_preview = { deleted: [], kept: [], deleted_count: 0, kept_count: 0, pending_changes: 0, local_changes: 0 };
+    window.__answers.disconnect = { outcome: "disconnected" };
+    window.__answers.link_status = { linked: false };
+    window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: true, server_url: "https://account.example.test" } });
+    await openDisconnect({ thenConnect: true });
+    await confirmDisconnect();
+    window.__csInternals.setState({ linkState: { linked: false } });
+    const screen = currentScreen;
+    await startConnect();
+    connectPoller.stop();
+    const starts = window.__calls.filter((x) => x.cmd === "link_start");
+    return { screen, server: starts[starts.length - 1].args.serverUrl };
+  });
+  check(
+    relink.screen === "connect" && relink.server === "https://account.example.test",
+    "connecting again after a disconnect for an unknown account stays on its server",
+    relink
+  );
+
+  const suspended = await page.evaluate(() => {
+    orgPolicy = { ...orgPolicy, managed: false, codes_locked: true };
+    window.__csInternals.setState({ credentials: [] });
+    showScreen("main");
+    renderCodes();
+    const visible = (id) => !document.getElementById(id).classList.contains("hidden");
+    return { wall: visible("server-check-wall"), empty: visible("codes-empty") };
+  });
+  check(
+    suspended.wall && !suspended.empty,
+    "a locked personal account shows only the lock notice, not an empty vault",
+    suspended
+  );
 
   await browser.close();
   server.close();
