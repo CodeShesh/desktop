@@ -1503,11 +1503,6 @@ async function applyBulkPhone(phoneId, action) {
     toast(t("codes.bulk.noneSynced"));
     return;
   }
-  if (action === "add" && phone.ids === null) {
-    toast(t("codes.bulk.phoneNoChange"));
-    return;
-  }
-
   try {
     const updated = await invoke("phone_assign", {
       id: phone.id,
@@ -1516,7 +1511,8 @@ async function applyBulkPhone(phoneId, action) {
     });
     phone.ids = parseCredentialIds(updated.totp_credential_ids);
     requestSync();
-    toast(skipped > 0 ? tCount("codes.bulk.phoneDoneSkipped", skipped) : t("codes.bulk.phoneDone"));
+    if (action === "add" && phone.ids === null) toast(t("codes.bulk.phoneNoChange"));
+    else toast(skipped > 0 ? tCount("codes.bulk.phoneDoneSkipped", skipped) : t("codes.bulk.phoneDone"));
     exitSelectMode();
   } catch (err) {
     toast(te(String(err)));
@@ -2896,13 +2892,19 @@ function leaveConnect() {
   showScreen(connectReturnScreen);
 }
 
-async function beginLink(serverUrl) {
+function linkServer() {
+  if (linkState.linked) return linkState.server_url || null;
+  return connectServerValue() || null;
+}
+
+async function startConnect() {
   hideError("connect-error");
   const btn = $("connect-start");
   setLoading(btn, true);
   $("connect-back").disabled = true;
   try {
-    await invoke("link_start", { serverUrl });
+    await invoke("link_start", { serverUrl: linkServer() });
+    if (currentScreen !== "connect") return;
     showConnectWaiting(true);
     connectPoller.start();
   } catch (err) {
@@ -2913,23 +2915,20 @@ async function beginLink(serverUrl) {
   }
 }
 
-function startConnect() {
-  return beginLink(connectServerValue() || null);
-}
-
 function startReauth() {
   openConnect("main");
-  return beginLink(linkState.server_url || null);
+  return startConnect();
 }
 
 async function showConnectFailure(err) {
+  if (currentScreen !== "connect") return;
   if (await linkStillPending()) {
     showConnectWaiting(true);
     showError("connect-waiting-error", te(String(err)));
     connectPoller.start();
     return;
   }
-  onConnectFailed(err);
+  await onConnectFailed(err);
 }
 
 async function reopenConnectPage() {
@@ -2998,10 +2997,12 @@ function createLinkPoller(onConnected, onFailed) {
 
 const connectPoller = createLinkPoller(onConnectApproved, onConnectFailed);
 
-function onConnectFailed(err) {
+async function onConnectFailed(err) {
   connectPoller.stop();
   showConnectWaiting(false);
   if (String(err) === "link_account_unknown") {
+    await refreshLinkStatus();
+    if (!linkState.linked) return;
     leaveConnect();
     offerRelinkByDisconnect();
     return;
@@ -3023,9 +3024,9 @@ async function onConnectApproved(res) {
   window.Analytics && window.Analytics.track("account_linked");
   if (linkState.server_url) localStorage.setItem("cs_server_url", linkState.server_url);
   showConnectWaiting(false);
+  showScreen("main");
   await triggerSync(false);
   await loadData();
-  showScreen("main");
 }
 
 function offerRelinkByDisconnect() {

@@ -42,15 +42,17 @@ async function run() {
       link_cancel: () => "locked",
       pending_link: () => "locked",
     };
+    window.__answers = answers;
+    window.__refusals = refusals;
     window.__TAURI__ = {
       core: {
         invoke: async (cmd, args) => {
           window.__calls.push({ cmd, args });
           if (window.__hold[cmd]) return window.__hold[cmd];
-          const refuse = refusals[cmd] && refusals[cmd](args || {});
+          const refuse = window.__refusals[cmd] && window.__refusals[cmd](args || {});
           if (refuse) throw refuse;
           if (cmd === "analytics_set_enabled") return args.enabled;
-          return cmd in answers ? answers[cmd] : null;
+          return cmd in window.__answers ? window.__answers[cmd] : null;
         },
       },
       window: {},
@@ -96,6 +98,18 @@ async function run() {
     { assigned, replaced }
   );
 
+  await page.evaluate(async (phoneId, localId) => {
+    bulkPhones = [{ id: phoneId, phone: "+972502222222", ids: null }];
+    selectedIds = [localId];
+    await applyBulkPhone(phoneId, "add");
+  }, PHONE_ID, LOCAL_CODE_ID);
+  const addCalls = (await callsOf(page, "phone_assign")).slice(1);
+  check(
+    addCalls.length === 1 && addCalls[0].add.join(",") === LOCAL_CODE_ID,
+    "adding codes to a phone the app last saw as all-codes still asks the core",
+    addCalls
+  );
+
   const cancel = await page.evaluate(async () => {
     openConnect("main");
     showConnectWaiting(true);
@@ -128,6 +142,65 @@ async function run() {
     "a running disconnect cannot be cancelled or dismissed",
     disconnect
   );
+
+  const retry = await page.evaluate(async () => {
+    delete window.__refusals.pending_link;
+    window.__answers.pending_link = null;
+    window.__refusals.link_start = () => "network_error";
+    window.__csInternals.setState({ linkState: { linked: true, server_url: "https://account.example.test" } });
+    await startReauth();
+    await startConnect();
+    return window.__calls.filter((x) => x.cmd === "link_start").map((x) => x.args.serverUrl);
+  });
+  check(
+    retry.length === 2 && retry.every((s) => s === "https://account.example.test"),
+    "retrying a reconnect stays on the connected server",
+    retry
+  );
+
+  const unknown = await page.evaluate(async () => {
+    window.__refusals.link_start = () => "link_account_unknown";
+    window.__answers.link_status = { linked: false };
+    window.__csInternals.setState({ linkState: { linked: true, server_url: "https://account.example.test" } });
+    openConnect("main");
+    await startConnect();
+    return { screen: currentScreen, offered: confirmCb !== null, text: document.getElementById("confirm-text").textContent };
+  });
+  check(
+    unknown.screen === "connect" && !unknown.offered && unknown.text === "",
+    "an account the core already disconnected is not offered a disconnect",
+    unknown
+  );
+
+  const locked = await page.evaluate(async () => {
+    window.__refusals.pending_link = () => "locked";
+    window.__answers.link_status = { linked: false };
+    window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: false } });
+    let refuseStart;
+    window.__hold.link_start = new Promise((_, reject) => { refuseStart = reject; });
+    openConnect("main");
+    const started = startConnect();
+    await lockNow();
+    refuseStart("locked");
+    await started;
+    const before = window.__calls.filter((x) => x.cmd === "link_poll").length;
+    await new Promise((r) => setTimeout(r, CONNECT_POLL_MS + 800));
+    delete window.__hold.link_start;
+    return { screen: currentScreen, polls: window.__calls.filter((x) => x.cmd === "link_poll").length - before };
+  });
+  check(locked.screen === "unlock" && locked.polls === 0, "a lock while a link starts leaves nothing polling", locked);
+
+  const approved = await page.evaluate(async () => {
+    delete window.__refusals.link_start;
+    window.__answers.link_finalize = { linked: true, server_url: "https://account.example.test" };
+    window.__hold.sync_now = new Promise(() => {});
+    window.__csInternals.setState({ vaultUnlocked: true, linkState: { linked: false } });
+    openConnect("main");
+    onConnectApproved({});
+    await new Promise((r) => setTimeout(r, 200));
+    return { screen: currentScreen };
+  });
+  check(approved.screen === "main", "an approved link goes to the main screen before the first sync ends", approved);
 
   await browser.close();
   server.close();
