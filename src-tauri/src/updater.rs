@@ -157,6 +157,45 @@ mod tests {
     }
 
     #[test]
+    fn builds_url_for_a_dev_build() {
+        let url = build_update_url(
+            "https://shesh.net",
+            "0.3.1-dev.47",
+            false,
+            UpdateChannel::Stable,
+            "x64",
+            "en",
+            "",
+            "",
+        );
+        assert_eq!(
+            url,
+            "https://shesh.net/api/v1/desktop/update?version=0.3.1-dev.47&portable=false&channel=stable&arch=x64&lang=en"
+        );
+    }
+
+    fn is_offered(current: &str, release: &str) -> bool {
+        semver::Version::parse(release).unwrap() > semver::Version::parse(current).unwrap()
+    }
+
+    #[test]
+    fn a_dev_build_is_offered_the_release_and_newer_dev_builds() {
+        assert!(is_offered("0.3.1-dev.47", "0.3.1"));
+        assert!(is_offered("0.3.1-dev.47", "0.3.2"));
+        assert!(is_offered("0.3.1-dev.47", "0.3.1-dev.48"));
+        assert!(is_offered("0.3.1-dev.99", "0.3.1-dev.100"));
+        assert!(is_offered("0.3.0", "0.3.1-dev.47"));
+    }
+
+    #[test]
+    fn a_dev_build_is_not_offered_itself_or_anything_older() {
+        assert!(!is_offered("0.3.1-dev.47", "0.3.1-dev.47"));
+        assert!(!is_offered("0.3.1-dev.47", "0.3.1-dev.46"));
+        assert!(!is_offered("0.3.1-dev.47", "0.3.0"));
+        assert!(!is_offered("0.3.1", "0.3.1-dev.48"));
+    }
+
+    #[test]
     fn builds_beta_portable_url_for_linked_dev_server() {
         let url = build_update_url(
             "https://dev.example.com",

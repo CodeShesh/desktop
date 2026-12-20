@@ -4894,6 +4894,7 @@ dependencies = [
  "minisign-verify",
  "os_info",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
  "shesh-core",

@@ -209,14 +209,94 @@ try {
         Assert-True ($hint.Contains($failure.Names) -and -not $hint.Contains($Marker)) "$($failure.What) is named without quoting the signer"
     }
 
+    Write-Host 'dev build version'
+    Assert-True ((Get-DevVersion -Version '0.3.0' -RunNumber 47) -ceq '0.3.1-dev.47') 'a dev build is the next patch with the run number'
+    Assert-True ((Get-DevVersion -Version '1.9.9' -RunNumber 1) -ceq '1.9.10-dev.1') 'the patch number grows past nine'
+    foreach ($bad in @('0.3.1-dev.47', '0.3', '0.3.0+5', 'v0.3.0', '0.3.0.1')) {
+        Assert-True (Get-ThrownMessage { Get-DevVersion -Version $bad -RunNumber 47 }) "a dev build does not start from [$bad]"
+    }
+    foreach ($run in @(0, -1)) {
+        Assert-True (Get-ThrownMessage { Get-DevVersion -Version '0.3.0' -RunNumber $run }) "a dev build refuses the run number $run"
+    }
+
+    Write-Host 'prod guard'
+    foreach ($pre in @('0.3.1-dev.47', '1.0.0-rc.1', '1.0.0-rc.1+5')) {
+        Assert-True ((Get-ThrownMessage { Assert-ReleaseTarget -Target 'prod' -Version $pre }) -like "*$pre*pre-release*") "prod refuses $pre"
+        Assert-True ($null -eq (Get-ThrownMessage { Assert-ReleaseTarget -Target 'dev' -Version $pre })) "dev accepts $pre"
+    }
+    foreach ($plain in @('0.3.0', '0.3.0+5')) {
+        Assert-True ($null -eq (Get-ThrownMessage { Assert-ReleaseTarget -Target 'prod' -Version $plain })) "prod accepts $plain"
+    }
+
+    Write-Host 'release gate'
+    $sha = 'a' * 40
+    function New-Pull {
+        param([string]$MergeSha = $sha, [string[]]$Labels = @('release:dev'), [AllowNull()][string]$MergedAt = '2026-12-20T20:00:00Z',
+            [string]$Base = 'main', [string]$Title = 'Add a quick filter')
+        $pull = @{ title = $Title; merged_at = $MergedAt; merge_commit_sha = $MergeSha; base = @{ ref = $Base }
+            labels = @($Labels | ForEach-Object { @{ name = $_ } }) }
+        return $pull | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+    }
+    $dispatch = Get-ReleaseGate -EventName 'workflow_dispatch' -Ref 'refs/heads/main' -Sha $sha
+    Assert-True ($dispatch.Build -and $dispatch.Title -ceq '') 'a manual run from main builds'
+    Assert-True (-not (Get-ReleaseGate -EventName 'workflow_dispatch' -Ref 'refs/heads/other' -Sha $sha).Build) 'a manual run from another branch builds nothing'
+    $labelled = Get-ReleaseGate -EventName 'push' -Ref 'refs/heads/main' -Sha $sha -Pulls @((New-Pull))
+    Assert-True ($labelled.Build -and $labelled.Title -ceq 'Add a quick filter') 'a merged pull request labelled release:dev builds, with its title'
+    $second = Get-ReleaseGate -EventName 'push' -Ref 'refs/heads/main' -Sha $sha -Pulls @((New-Pull -MergeSha ('c' * 40) -Title 'Other'), (New-Pull))
+    Assert-True ($second.Build -and $second.Title -ceq 'Add a quick filter') 'the pull request merged as this commit is the one that counts'
+    $flattened = Get-ReleaseGate -EventName 'push' -Ref 'refs/heads/main' -Sha $sha -Pulls @((New-Pull -Title " Two`r`nlines "))
+    Assert-True ($flattened.Title -ceq 'Two lines') 'the title becomes one line'
+    $notBuilt = @(
+        @{ What = 'an unlabelled merge'; Pulls = @((New-Pull -Labels @())) },
+        @{ What = 'another label'; Pulls = @((New-Pull -Labels @('release:prod', 'Release:dev'))) },
+        @{ What = 'a pull request that was not merged'; Pulls = @((New-Pull -MergedAt $null)) },
+        @{ What = 'a pull request merged as another commit'; Pulls = @((New-Pull -MergeSha ('b' * 40))) },
+        @{ What = 'a pull request into another branch'; Pulls = @((New-Pull -Base 'next')) },
+        @{ What = 'a push with no pull request'; Pulls = @() }
+    )
+    foreach ($case in $notBuilt) {
+        Assert-True (-not (Get-ReleaseGate -EventName 'push' -Ref 'refs/heads/main' -Sha $sha -Pulls $case.Pulls).Build) "$($case.What) builds nothing"
+    }
+    Assert-True (-not (Get-ReleaseGate -EventName 'push' -Ref 'refs/heads/next' -Sha $sha -Pulls @((New-Pull))).Build) 'a push to another branch builds nothing'
+    Assert-True (-not (Get-ReleaseGate -EventName 'schedule' -Ref 'refs/heads/main' -Sha $sha -Pulls @((New-Pull))).Build) 'another event builds nothing'
+
+    Write-Host 'dev build notes'
+    $devNotes = Get-DevReleaseNotes -Version '0.3.1-dev.47' -Title ' Add a quick filter '
+    Assert-True ($devNotes.Ok -and $devNotes.HeText -ceq 'Dev build 0.3.1-dev.47: Add a quick filter' -and $devNotes.EnText -ceq $devNotes.HeText) 'both languages read the title'
+    Assert-True ((Get-DevReleaseNotes -Version '0.3.1-dev.47' -Title '').EnText -ceq 'Dev build 0.3.1-dev.47') 'an empty title leaves the version'
+    foreach ($code in @(0x2010, 0x2013, 0x2014, 0x2015, 0x2043, 0x2212, 0xFE58, 0xFE63, 0xFF0D)) {
+        $dashed = Get-DevReleaseNotes -Version '0.3.1-dev.47' -Title "Sync $([char]$code) faster"
+        Assert-True ($dashed.HeText -ceq 'Dev build 0.3.1-dev.47: Sync - faster' -and $dashed.EnText -ceq $dashed.HeText) ('a title with U+{0:X4} shows a plain hyphen' -f $code)
+    }
+
+    Write-Host 'writing a dev version'
+    $devRepo = Join-Path $Work 'dev-repo'
+    [void](New-Item -ItemType Directory -Path (Join-Path $devRepo 'src-tauri'))
+    $confText = "{`r`n  `"productName`": `"X`",`r`n  `"version`": `"0.3.0`",`r`n  `"plugins`": { `"updater`": { `"pubkey`": `"k`" } }`r`n}`r`n"
+    $cargoText = "[package]`nname = `"x`"`nversion = `"0.3.0`"`n`n[dependencies.y]`nversion = `"0.3.0`"`n"
+    [System.IO.File]::WriteAllText((Join-Path $devRepo 'src-tauri\tauri.conf.json'), $confText)
+    [System.IO.File]::WriteAllText((Join-Path $devRepo 'src-tauri\Cargo.toml'), $cargoText)
+    Set-ReleaseVersion -RepoRoot $devRepo -Version '0.3.1-dev.47'
+    Assert-True ((Get-ReleaseVersion -RepoRoot $devRepo) -ceq '0.3.1-dev.47') 'both files carry the dev version'
+    Assert-True ([System.IO.File]::ReadAllText((Join-Path $devRepo 'src-tauri\tauri.conf.json')) -ceq $confText.Replace('"0.3.0"', '"0.3.1-dev.47"')) 'tauri.conf.json changes only its version'
+    Assert-True ([System.IO.File]::ReadAllText((Join-Path $devRepo 'src-tauri\Cargo.toml')) -ceq $cargoText.Replace("name = `"x`"`nversion = `"0.3.0`"", "name = `"x`"`nversion = `"0.3.1-dev.47`"")) 'Cargo.toml changes only the package version'
+
     Write-Host 'script entry'
     $release = Join-Path $ScriptsDir 'release.ps1'
-    $output = & pwsh -NoProfile -File $release -Mode Publish -ArtifactDir $Work -Server 'http://secret-marker.net' 2>&1 | Out-String
+    $output = & pwsh -NoProfile -File $release -Mode Build -ArtifactDir $Work -DevRun 5 -Target prod 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*dev only*') 'a dev build cannot target prod'
+    $output = & pwsh -NoProfile -File $release -Mode Build -ArtifactDir $Work -DevRun 5 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*dev only*') 'a dev build needs the dev target'
+    $output = & pwsh -NoProfile -File $release -Mode Build -ArtifactDir $Work -DevRun 0 -Target dev 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*positive*') 'a dev build needs a run number'
+    $output = & pwsh -NoProfile -File $release -Mode Publish -ArtifactDir $Work -Server 'https://shesh.net' 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*-Target*') 'Publish needs a target'
+    $output = & pwsh -NoProfile -File $release -Mode Publish -Target prod -ArtifactDir $Work -Server 'http://secret-marker.test' 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*https://*' -and $output -notlike '*secret-marker*') 'Publish refuses a plain http server without naming it'
     $output = & pwsh -NoProfile -File $release -Mode Build -ArtifactDir $Work 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*already exists*') 'Build refuses an artifact directory that already exists'
     $env:SHESH_PUBLISH_KEY = 'shesh_placeholder'
-    $output = & pwsh -NoProfile -File $release -Mode Publish -ArtifactDir $Work -Server 'https://shesh.net' 2>&1 | Out-String
+    $output = & pwsh -NoProfile -File $release -Mode Publish -Target prod -ArtifactDir $Work -Server 'https://shesh.net' 2>&1 | Out-String
     Remove-Item Env:SHESH_PUBLISH_KEY
     Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*not a Shesh publish key*' -and $output -notlike '*placeholder*') 'Publish refuses a placeholder key without showing it'
 }
