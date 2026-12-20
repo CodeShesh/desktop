@@ -843,11 +843,25 @@ pub fn os_locale() -> String {
     sys_locale::get_locale().unwrap_or_default()
 }
 
+const FIRST_WINDOWS_11_BUILD: u64 = 22000;
+
 pub(crate) fn os_version_string() -> String {
     let info = os_info::get();
-    match info.os_type() {
-        os_info::Type::Unknown => std::env::consts::OS.to_string(),
-        _ => format!("{} {}", info.os_type(), info.version()),
+    describe_os(info.os_type(), info.version())
+}
+
+fn describe_os(os_type: os_info::Type, version: &os_info::Version) -> String {
+    match (os_type, version) {
+        (os_info::Type::Unknown, _) => std::env::consts::OS.to_string(),
+        (os_info::Type::Windows, os_info::Version::Semantic(10, 0, build))
+            if *build >= FIRST_WINDOWS_11_BUILD =>
+        {
+            format!("Windows 11 ({build})")
+        }
+        (os_info::Type::Windows, os_info::Version::Semantic(10, 0, build)) => {
+            format!("Windows 10 ({build})")
+        }
+        _ => format!("{os_type} {version}"),
     }
 }
 
@@ -1864,6 +1878,29 @@ mod crash_upload_tests {
         assert_eq!(json["app_version"], env!("CARGO_PKG_VERSION"));
         assert!(!json["os_version"].as_str().unwrap().is_empty());
         assert_eq!(json.as_object().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn windows_11_is_named_by_its_build_number() {
+        let version = os_info::Version::Semantic(10, 0, 26300);
+        assert_eq!(
+            describe_os(os_info::Type::Windows, &version),
+            "Windows 11 (26300)"
+        );
+        let first = os_info::Version::Semantic(10, 0, 22000);
+        assert_eq!(
+            describe_os(os_info::Type::Windows, &first),
+            "Windows 11 (22000)"
+        );
+    }
+
+    #[test]
+    fn windows_10_keeps_its_name() {
+        let version = os_info::Version::Semantic(10, 0, 19045);
+        assert_eq!(
+            describe_os(os_info::Type::Windows, &version),
+            "Windows 10 (19045)"
+        );
     }
 
     #[test]
