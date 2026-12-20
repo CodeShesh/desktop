@@ -4,6 +4,7 @@ pub mod http;
 pub mod install;
 pub mod paths;
 pub mod selfupdate;
+pub mod tray_promotion;
 pub mod updater;
 
 #[cfg(feature = "tauri-app")]
@@ -232,6 +233,7 @@ pub fn run() {
             app.manage(commands::TrayState {
                 tray: std::sync::Mutex::new(Some(tray)),
             });
+            tray_promotion::promote_in_background();
 
             let _ = commands::register_hotkey(app.handle(), DEFAULT_HOTKEY);
 
