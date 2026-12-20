@@ -79,7 +79,8 @@ function Get-ReleaseGate {
 function Get-DevReleaseNotes {
     param([Parameter(Mandatory)][string]$Version, [AllowEmptyString()][string]$Title = '')
 
-    $text = if ([string]::IsNullOrWhiteSpace($Title)) { "Dev build $Version" } else { "Dev build ${Version}: $($Title.Trim())" }
+    $plainTitle = ($Title -replace '[\u2010-\u2015\u2043\u2212\uFE58\uFE63\uFF0D]', '-').Trim()
+    $text = if ($plainTitle) { "Dev build ${Version}: $plainTitle" } else { "Dev build $Version" }
     return [pscustomobject]@{ Ok = $true; HeText = $text; EnText = $text }
 }
 

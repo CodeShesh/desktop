@@ -264,6 +264,10 @@ try {
     $devNotes = Get-DevReleaseNotes -Version '0.3.1-dev.47' -Title ' Add a quick filter '
     Assert-True ($devNotes.Ok -and $devNotes.HeText -ceq 'Dev build 0.3.1-dev.47: Add a quick filter' -and $devNotes.EnText -ceq $devNotes.HeText) 'both languages read the title'
     Assert-True ((Get-DevReleaseNotes -Version '0.3.1-dev.47' -Title '').EnText -ceq 'Dev build 0.3.1-dev.47') 'an empty title leaves the version'
+    foreach ($code in @(0x2010, 0x2013, 0x2014, 0x2015, 0x2043, 0x2212, 0xFE58, 0xFE63, 0xFF0D)) {
+        $dashed = Get-DevReleaseNotes -Version '0.3.1-dev.47' -Title "Sync $([char]$code) faster"
+        Assert-True ($dashed.HeText -ceq 'Dev build 0.3.1-dev.47: Sync - faster' -and $dashed.EnText -ceq $dashed.HeText) ('a title with U+{0:X4} shows a plain hyphen' -f $code)
+    }
 
     Write-Host 'writing a dev version'
     $devRepo = Join-Path $Work 'dev-repo'
@@ -287,7 +291,7 @@ try {
     Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*positive*') 'a dev build needs a run number'
     $output = & pwsh -NoProfile -File $release -Mode Publish -ArtifactDir $Work -Server 'https://shesh.net' 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*-Target*') 'Publish needs a target'
-    $output = & pwsh -NoProfile -File $release -Mode Publish -Target prod -ArtifactDir $Work -Server 'http://secret-marker.net' 2>&1 | Out-String
+    $output = & pwsh -NoProfile -File $release -Mode Publish -Target prod -ArtifactDir $Work -Server 'http://secret-marker.test' 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*https://*' -and $output -notlike '*secret-marker*') 'Publish refuses a plain http server without naming it'
     $output = & pwsh -NoProfile -File $release -Mode Build -ArtifactDir $Work 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 1 -and $output -like '*already exists*') 'Build refuses an artifact directory that already exists'

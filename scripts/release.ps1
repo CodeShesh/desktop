@@ -19,7 +19,7 @@
            the version. The publish key comes from SHESH_PUBLISH_KEY.
 
 .EXAMPLE
-  pwsh -File scripts/release.ps1 -Mode Publish -ArtifactDir $dir -Minisign $exe -Server $env:SHESH_SERVER_URL
+  pwsh -File scripts/release.ps1 -Mode Publish -Target prod -ArtifactDir $dir -Minisign $exe -Server $env:SHESH_SERVER_URL
 #>
 [CmdletBinding()]
 param(
