@@ -36,7 +36,9 @@
 
 ## [Unreleased]
 ### he
+- ב-Windows 11 האייקון של Code Shesh מופיע בשורת המשימות ליד השעון, ולא מוסתר מתחת לחץ. אם בחרתם בעצמכם להסתיר אותו, הבחירה שלכם נשמרת.
 ### en
+- On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 
 ## [0.3.0] - 2026-12-20
 ### he
