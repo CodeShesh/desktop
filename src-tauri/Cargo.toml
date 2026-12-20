@@ -1,6 +1,6 @@
 [package]
 name = "shesh_desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "Code Shesh desktop: offline-first TOTP authenticator with an encrypted local vault"
 authors = ["Shesh"]
 edition = "2021"
