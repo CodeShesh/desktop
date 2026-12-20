@@ -53,6 +53,10 @@ try {
     Assert-Verify 'not 1.2.4' $good $key.PubkeyBase64 '1.2.4' 'a signature for another version fails'
     Assert-Verify 'does not verify' $good $otherKey.PubkeyBase64 '1.2.3' 'a file checked against another key fails'
 
+    $devBuild = New-SignedFile -Key $key -Name 'dev.zip' -SignedVersion '0.3.1-dev.47'
+    Assert-Verify $null $devBuild $key.PubkeyBase64 '0.3.1-dev.47' 'a dev build signed for its pre-release version passes'
+    Assert-Verify 'not 0.3.1' $devBuild $key.PubkeyBase64 '0.3.1' 'a dev build signature does not pass for the release'
+
     $tampered = New-SignedFile -Key $key -Name 'tampered.zip' -SignedVersion '1.2.3'
     [System.IO.File]::AppendAllText($tampered, 'x')
     Assert-Verify 'does not verify' $tampered $key.PubkeyBase64 '1.2.3' 'a changed file fails'

@@ -26,7 +26,10 @@ param(
     [Parameter(Mandatory)][ValidateSet('Build', 'Sign', 'Verify', 'Publish')][string]$Mode,
     [Parameter(Mandatory)][string]$ArtifactDir,
     [string]$Minisign,
-    [string]$Server
+    [string]$Server,
+    [ValidateSet('dev', 'prod')][string]$Target,
+    [int]$DevRun,
+    [AllowEmptyString()][string]$DevTitle = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,10 +43,26 @@ $RepoRoot = Split-Path -Parent $ScriptsDir
 function Get-ReleaseNotes {
     param([Parameter(Mandatory)][string]$Version)
 
+    if ($script:DevBuild) { return Get-DevReleaseNotes -Version $Version -Title $DevTitle }
     $changelog = Join-Path $RepoRoot 'CHANGELOG.md'
     $notes = Get-ChangelogNotes -Path $changelog -Section $Version
     if (-not $notes.Ok) { throw (Get-ChangelogProblemText -Reason $notes.Reason -Path $changelog -Section $Version) }
     return $notes
+}
+
+function Set-DevBuildVersion {
+    param([Parameter(Mandatory)][string]$Version)
+
+    Set-ReleaseVersion -RepoRoot $RepoRoot -Version $Version
+    Push-Location (Join-Path $RepoRoot 'src-tauri')
+    try {
+        & cargo update --workspace
+        if ($LASTEXITCODE -ne 0) { throw "cargo update --workspace failed with exit code $LASTEXITCODE." }
+    }
+    finally {
+        Pop-Location
+    }
+    Write-Host "Building the dev version $Version"
 }
 
 function Invoke-Build {
@@ -51,6 +70,7 @@ function Invoke-Build {
 
     if (Test-Path -LiteralPath $ArtifactDir) { throw 'The artifact directory already exists. Each build needs a fresh one.' }
     [void](Get-ReleaseNotes -Version $Version)
+    if ($script:DevBuild) { Set-DevBuildVersion -Version $Version }
 
     Push-Location $RepoRoot
     try {
@@ -111,6 +131,7 @@ function Invoke-Verify {
 function Invoke-Publish {
     param([Parameter(Mandatory)][string]$Version)
 
+    if (-not $Target) { throw 'Pass -Target dev or -Target prod to publish.' }
     $baseUrl = ConvertTo-ReleaseServer $Server
     if (-not (Test-PublishKeyFormat $env:SHESH_PUBLISH_KEY)) {
         throw 'SHESH_PUBLISH_KEY is missing or is not a Shesh publish key. Create one in /admin/desktop on the target server.'
@@ -132,7 +153,13 @@ function Invoke-Publish {
 }
 
 try {
+    $script:DevBuild = $PSBoundParameters.ContainsKey('DevRun')
     $version = Get-ReleaseVersion -RepoRoot $RepoRoot
+    if ($script:DevBuild) {
+        if ($Target -cne 'dev') { throw 'A dev build is published to dev only. Pass -Target dev with -DevRun.' }
+        $version = Get-DevVersion -Version $version -RunNumber $DevRun
+    }
+    if ($Target) { Assert-ReleaseTarget -Target $Target -Version $version }
     switch ($Mode) {
         'Build' { Invoke-Build -Version $version }
         'Sign' { Invoke-Sign -Version $version }

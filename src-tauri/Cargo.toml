@@ -136,6 +136,8 @@ tauri-build = { version = "2", optional = true , features = [] }
 # key, so no tracked file carries a signature made with the real updater key.
 minisign = "=0.10.0"
 tempfile = "3"
+# The version ordering the updater plugin applies, for the dev build tests.
+semver = "1"
 
 # The vault's Argon2id is meant to be expensive, and an unoptimized Argon2id
 # takes seconds per derivation, so the tests that open a vault raise only the

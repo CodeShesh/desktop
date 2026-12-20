@@ -1,8 +1,13 @@
 name: Release
 
 # Builds, signs and publishes one desktop release. docs/desktop/releasing.md
-# in GlikMedia/Shesh is the runbook. Only the owner starts it, from main, after the version PR is merged.
+# in GlikMedia/Shesh is the runbook. The owner starts a release from main
+# after the version PR is merged. A pull request labelled release:dev starts a
+# dev build of main when it is merged, version <next patch>-dev.<run number>,
+# and it waits for the same approval as any dev release.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       target:
@@ -16,17 +21,58 @@ on:
 permissions:
   contents: read
 
-# Two runs for one server would upload into the same draft and publish each
-# other's files, so they queue instead.
-concurrency:
-  group: desktop-release-${{ inputs.target }}
-  cancel-in-progress: false
-
 jobs:
+  # Decides whether this run releases anything. A manual run from main always
+  # does. A push does only when it is the merge of a pull request that carries
+  # the release:dev label. A failed lookup fails the run instead of skipping it.
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      title: ${{ steps.decide.outputs.title }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the pull request merged as this commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh api "repos/$env:REPOSITORY/commits/$env:SHA/pulls" > "$env:RUNNER_TEMP/pulls.json"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Decide
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          . ./scripts/lib/release.ps1
+          $pulls = @()
+          if ($env:EVENT_NAME -eq 'push') { $pulls = @(Get-Content -LiteralPath "$env:RUNNER_TEMP/pulls.json" -Raw | ConvertFrom-Json) }
+          $gate = Get-ReleaseGate -EventName $env:EVENT_NAME -Ref $env:REF -Sha $env:SHA -Pulls $pulls
+          "build=$($gate.Build.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "title=$($gate.Title)" >> $env:GITHUB_OUTPUT
+          Write-Host "Release: $($gate.Build)"
+
   # No secrets here: the build runs the repository's code and its dependencies'
   # build scripts, so it gets nothing worth stealing.
   build:
-    if: github.ref == 'refs/heads/main'
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     outputs:
@@ -46,9 +92,13 @@ jobs:
       # build fails.
       - name: Read the version
         id: version
+        env:
+          DEV_RUN: ${{ github.event_name == 'push' && github.run_number || '' }}
         run: |
           . ./scripts/lib/release.ps1
-          "version=$(Get-ReleaseVersion -RepoRoot $PWD)" >> $env:GITHUB_OUTPUT
+          $version = Get-ReleaseVersion -RepoRoot $PWD
+          if ($env:DEV_RUN) { $version = Get-DevVersion -Version $version -RunNumber $env:DEV_RUN }
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install the Rust toolchain
         run: rustup toolchain install && rustc --version
@@ -56,8 +106,16 @@ jobs:
       - name: Install tauri-cli
         run: cargo install tauri-cli --version "=2.12.6" --locked
 
+      # A dev build writes its version into this checkout only. Nothing is
+      # committed or pushed.
       - name: Build the installer and the portable zip
-        run: ./scripts/release.ps1 -Mode Build -ArtifactDir "$env:RUNNER_TEMP\desktop-release"
+        env:
+          TARGET: ${{ github.event_name == 'push' && 'dev' || inputs.target }}
+          DEV_RUN: ${{ github.event_name == 'push' && github.run_number || '' }}
+        run: |
+          $dev = @{}
+          if ($env:DEV_RUN) { $dev.DevRun = $env:DEV_RUN }
+          ./scripts/release.ps1 -Mode Build -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Target $env:TARGET @dev
 
       # Unsigned, so kept for one day only: long enough for the approval.
       - name: Keep the unsigned files for the release job
@@ -72,18 +130,27 @@ jobs:
   # It runs nothing from the build: the files are only signed, verified and
   # uploaded. Each secret reaches only the step that needs it.
   release:
-    needs: build
+    needs: [gate, build]
     runs-on: windows-latest
     timeout-minutes: 45
+    # Two runs of one version for one server would upload into the same draft
+    # and publish each other's files, so they queue instead. Dev builds always
+    # have different versions, so they never wait for each other.
+    concurrency:
+      group: desktop-release-${{ github.event_name == 'push' && 'dev' || inputs.target }}-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
     # deployment: false keeps the approval and the secrets but records no
     # deployment in this public repository. The record job records the
     # outcome in the private main repository instead.
     environment:
-      name: desktop-release-${{ inputs.target }}
+      name: desktop-release-${{ github.event_name == 'push' && 'dev' || inputs.target }}
       deployment: false
     defaults:
       run:
         shell: pwsh
+    env:
+      TARGET: ${{ github.event_name == 'push' && 'dev' || inputs.target }}
+      DEV_RUN: ${{ github.event_name == 'push' && github.run_number || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,19 +177,29 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: ./scripts/release.ps1 -Mode Sign -ArtifactDir "$env:RUNNER_TEMP\desktop-release"
+        run: |
+          $dev = @{}
+          if ($env:DEV_RUN) { $dev.DevRun = $env:DEV_RUN }
+          ./scripts/release.ps1 -Mode Sign -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Target $env:TARGET @dev
 
       - name: Verify the signatures
         env:
           MINISIGN: ${{ steps.minisign.outputs.path }}
-        run: ./scripts/release.ps1 -Mode Verify -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN
+        run: |
+          $dev = @{}
+          if ($env:DEV_RUN) { $dev.DevRun = $env:DEV_RUN }
+          ./scripts/release.ps1 -Mode Verify -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN -Target $env:TARGET @dev
 
       - name: Publish
         env:
           MINISIGN: ${{ steps.minisign.outputs.path }}
           SHESH_PUBLISH_KEY: ${{ secrets.SHESH_PUBLISH_KEY }}
           SHESH_SERVER_URL: ${{ secrets.SHESH_SERVER_URL }}
-        run: ./scripts/release.ps1 -Mode Publish -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN -Server $env:SHESH_SERVER_URL
+          DEV_TITLE: ${{ needs.gate.outputs.title }}
+        run: |
+          $dev = @{}
+          if ($env:DEV_RUN) { $dev.DevRun = $env:DEV_RUN; $dev.DevTitle = $env:DEV_TITLE }
+          ./scripts/release.ps1 -Mode Publish -ArtifactDir "$env:RUNNER_TEMP\desktop-release" -Minisign $env:MINISIGN -Server $env:SHESH_SERVER_URL -Target $env:TARGET @dev
 
   # Records each attempt's outcome as a deployment in GlikMedia/Shesh, where
   # the owner follows every product, under the tag desktop-v<version> so that
@@ -132,7 +209,7 @@ jobs:
   # release.
   record:
     needs: [build, release]
-    if: always() && github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main' && needs.build.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true
@@ -145,7 +222,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.SHESH_DEPLOYMENTS_TOKEN }}
           REPOSITORY: GlikMedia/Shesh
-          TARGET: ${{ inputs.target }}
+          TARGET: ${{ github.event_name == 'push' && 'dev' || inputs.target }}
           VERSION: ${{ needs.build.outputs.version }}
           BUILD_RESULT: ${{ needs.build.result }}
           RELEASE_RESULT: ${{ needs.release.result }}
