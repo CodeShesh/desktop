@@ -21,6 +21,14 @@ on:
 permissions:
   contents: read
 
+# Two manual runs for one server would upload into the same draft and publish
+# each other's files, so they queue instead. Each push gets a group of its own:
+# a dev build has a version no other run uses, and a push that builds nothing
+# must never wait for, or replace, a run that waits for approval.
+concurrency:
+  group: desktop-release-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || inputs.target }}
+  cancel-in-progress: false
+
 jobs:
   # Decides whether this run releases anything. A manual run from main always
   # does. A push does only when it is the merge of a pull request that carries
@@ -133,12 +141,6 @@ jobs:
     needs: [gate, build]
     runs-on: windows-latest
     timeout-minutes: 45
-    # Two runs of one version for one server would upload into the same draft
-    # and publish each other's files, so they queue instead. Dev builds always
-    # have different versions, so they never wait for each other.
-    concurrency:
-      group: desktop-release-${{ github.event_name == 'push' && 'dev' || inputs.target }}-${{ needs.build.outputs.version }}
-      cancel-in-progress: false
     # deployment: false keeps the approval and the secrets but records no
     # deployment in this public repository. The record job records the
     # outcome in the private main repository instead.
