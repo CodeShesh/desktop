@@ -15,27 +15,12 @@ fn normalize(path: &str) -> String {
         .to_lowercase()
 }
 
-fn parse_guid(text: &str) -> Option<u128> {
-    let inner = text.strip_prefix('{')?.strip_suffix('}')?;
-    let groups: Vec<&str> = inner.split('-').collect();
-    let lengths = [8, 4, 4, 4, 12];
-    if groups.len() != lengths.len()
-        || groups
-            .iter()
-            .zip(lengths)
-            .any(|(group, len)| group.len() != len || !group.chars().all(|c| c.is_ascii_hexdigit()))
-    {
-        return None;
-    }
-    u128::from_str_radix(&groups.concat(), 16).ok()
-}
-
 pub fn split_known_folder(stored: &str) -> Option<(u128, &str)> {
     if !stored.starts_with('{') {
         return None;
     }
     let close = stored.find('}')?;
-    let id = parse_guid(&stored[..=close])?;
+    let id = uuid::Uuid::parse_str(&stored[..=close]).ok()?.as_u128();
     Some((id, stored[close + 1..].trim_start_matches('\\')))
 }
 
@@ -72,7 +57,7 @@ mod reg {
     use super::{matches, EXECUTABLE_PATH_VALUE, IS_PROMOTED_VALUE, NOTIFY_ICON_SETTINGS_KEY};
     use std::ffi::c_void;
     use windows_sys::core::GUID;
-    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY,
@@ -133,14 +118,12 @@ mod reg {
                     std::ptr::null_mut(),
                 )
             };
-            if rc == ERROR_NO_MORE_ITEMS {
+            if rc != ERROR_SUCCESS {
                 break;
             }
-            if rc == ERROR_SUCCESS {
-                buf.truncate(len as usize);
-                buf.push(0);
-                names.push(buf);
-            }
+            buf.truncate(len as usize);
+            buf.push(0);
+            names.push(buf);
         }
         names
     }
@@ -178,7 +161,7 @@ mod reg {
         (rc == ERROR_SUCCESS).then(|| from_wide(&buf))
     }
 
-    fn has_value(key: &Key, subkey: &[u16], value: &str) -> bool {
+    fn is_missing(key: &Key, subkey: &[u16], value: &str) -> bool {
         let name = wide(value);
         let rc = unsafe {
             RegGetValueW(
@@ -191,7 +174,7 @@ mod reg {
                 std::ptr::null_mut(),
             )
         };
-        rc == ERROR_SUCCESS
+        rc == ERROR_FILE_NOT_FOUND
     }
 
     fn set_dword(key: &Key, subkey: &[u16], value: &str, data: u32) {
@@ -236,7 +219,7 @@ mod reg {
                 continue;
             }
             found = true;
-            if !has_value(&settings, &subkey, IS_PROMOTED_VALUE) {
+            if is_missing(&settings, &subkey, IS_PROMOTED_VALUE) {
                 set_dword(&settings, &subkey, IS_PROMOTED_VALUE, 1);
             }
         }
@@ -245,10 +228,7 @@ mod reg {
 }
 
 #[cfg(all(windows, feature = "tauri-app"))]
-pub fn promote_in_background() {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
+pub fn promote_in_background(exe: &std::path::Path) {
     let process = exe.to_string_lossy().into_owned();
     std::thread::spawn(move || {
         for _ in 0..MAX_ATTEMPTS {
@@ -261,7 +241,7 @@ pub fn promote_in_background() {
 }
 
 #[cfg(not(all(windows, feature = "tauri-app")))]
-pub fn promote_in_background() {}
+pub fn promote_in_background(_exe: &std::path::Path) {}
 
 #[cfg(test)]
 mod tests {

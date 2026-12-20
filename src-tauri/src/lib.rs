@@ -233,7 +233,7 @@ pub fn run() {
             app.manage(commands::TrayState {
                 tray: std::sync::Mutex::new(Some(tray)),
             });
-            tray_promotion::promote_in_background();
+            tray_promotion::promote_in_background(&exe);
 
             let _ = commands::register_hotkey(app.handle(), DEFAULT_HOTKEY);
 
