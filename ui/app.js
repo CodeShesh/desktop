@@ -999,7 +999,6 @@ function renderCodes() {
       : "";
     const sub = acct + orgBadgeHtml(c) + rejectedBadgeHtml(c);
 
-    const logoClass = window.Brands.hasBrandLogo(c.logo, c.label) ? "code-logo has-brand" : "code-logo";
     const editTitle = escapeAttr(c.is_shared ? t("credential.sharedEditTitle") : t("common.edit"));
     const deleteTitle = escapeAttr(t("common.delete"));
 
@@ -1008,7 +1007,7 @@ function renderCodes() {
 
     card.innerHTML =
       '<span class="code-check"><svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></span>' +
-      '<div class="' + logoClass + '">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
+      '<div class="code-logo">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
       '<div class="code-info"><div class="code-label" dir="auto">' +
       escapeHtml(c.label) +
       "</div>" + (sub ? '<div class="code-sub">' + sub + "</div>" : "") + "</div>" +
@@ -1953,7 +1952,6 @@ function resetFormPickers() {
 function renderLogoPreview() {
   const label = $("f-label").value;
   const prev = $("logo-preview");
-  prev.className = "logo-preview" + (window.Brands.hasBrandLogo(selectedLogo, label) ? " has-brand" : "");
   prev.innerHTML = window.Brands.brandLogoInner(selectedLogo, label);
 }
 
@@ -3206,10 +3204,10 @@ function renderPhones() {
 
       let badges = "";
       if (phone.is_primary)
-        badges += '<span class="mini-badge badge-primary">' + escapeHtml(t("phones.primary")) + "</span>";
+        badges += '<span class="row-badge">' + escapeHtml(t("phones.primary")) + "</span>";
       badges += phone.is_verified
-        ? '<span class="mini-badge badge-verified">' + escapeHtml(t("phones.verified")) + "</span>"
-        : '<span class="mini-badge badge-unverified">' + escapeHtml(t("phones.unverified")) + "</span>";
+        ? '<span class="row-badge ok">' + escapeHtml(t("phones.verified")) + "</span>"
+        : '<span class="row-badge danger">' + escapeHtml(t("phones.unverified")) + "</span>";
 
       let selector = "";
       if (!isAll) {
@@ -3231,7 +3229,9 @@ function renderPhones() {
               escapeAttr(phone.id) +
               '" title="' +
               escapeAttr(t("common.delete")) +
-              '">✕</button></div>'
+              '" aria-label="' +
+              escapeAttr(t("common.delete")) +
+              '"><svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>'
             );
           })
           .join("");
@@ -3246,18 +3246,18 @@ function renderPhones() {
         const items = filtered
           .map(
             (c, i) =>
-              '<button type="button" class="dropdown-item" data-add-cred="' +
+              '<button type="button" class="tag-option" data-add-cred="' +
               c.id +
               '" data-phone-id="' +
               escapeAttr(phone.id) +
-              '"><span class="dropdown-position">' +
+              '"><span class="tag-position">' +
               (i + 1) +
-              '</span><span class="dropdown-item-text">' +
-              '<span class="dropdown-item-label">' +
+              '</span><span class="assoc-tag-text">' +
+              '<span class="assoc-tag-label">' +
               escapeHtml(c.label) +
               "</span>" +
-              (c.account ? '<span class="dropdown-item-account">' + escapeHtml(c.account) + "</span>" : "") +
-              '</span><span class="dropdown-plus">+</span></button>'
+              (c.account ? '<span class="assoc-tag-account">' + escapeHtml(c.account) + "</span>" : "") +
+              '</span><svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg></button>'
           )
           .join("");
         const dropHidden = activePhoneDropdownId === phone.id ? "" : "hidden";
@@ -3269,26 +3269,26 @@ function renderPhones() {
           (ids.length === 0
             ? '<span class="tags-empty">' + escapeHtml(t("phones.noCodesAssociated")) + "</span>"
             : "") +
-          '<button type="button" class="btn-add-tag" data-toggle-dropdown="' +
+          '<button type="button" class="tag-add-btn" data-toggle-dropdown="' +
           escapeAttr(phone.id) +
-          '">+ ' +
+          '"><svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg><span>' +
           escapeHtml(t("phones.addCode")) +
-          "</button>" +
+          "</span></button>" +
           "</div>" +
-          '<div class="code-dropdown ' +
+          '<div class="code-dropdown tag-dropdown ' +
           dropHidden +
           '">' +
-          '<input type="text" class="dropdown-search" placeholder="' +
+          '<input type="text" class="tag-dropdown-search" placeholder="' +
           escapeAttr(t("phones.searchCode")) +
           '" value="' +
           escapeAttr(phoneDropdownSearchQuery) +
           '" data-search-phone-id="' +
           escapeAttr(phone.id) +
           '">' +
-          '<div class="dropdown-list">' +
+          '<div class="tag-dropdown-list">' +
           items +
           (filtered.length === 0
-            ? '<div class="dropdown-none">' + escapeHtml(t("phones.noCodesAvailable")) + "</div>"
+            ? '<div class="tag-dropdown-none">' + escapeHtml(t("phones.noCodesAvailable")) + "</div>"
             : "") +
           "</div></div></div>";
       }
@@ -3302,40 +3302,41 @@ function renderPhones() {
         : "";
 
       return (
-        '<div class="phone-card">' +
-        '<div class="phone-card-top">' +
-        '<div class="phone-icon-wrap"><svg viewBox="0 0 24 24" class="ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>' +
-        '<div class="phone-details">' +
+        '<div class="group">' +
+        '<div class="row has-big-tile">' +
+        '<span class="row-tile big"><svg viewBox="0 0 24 24" class="ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg></span>' +
+        '<span class="row-text">' +
         '<span class="phone-number" dir="ltr">' +
         escapeHtml(phone.phone_e164) +
         "</span>" +
-        '<div class="badge-row">' +
+        '<span class="badge-row">' +
         badges +
-        "</div></div>" +
-        '<div class="phone-actions">' +
-        '<button type="button" class="phone-icon-btn icon-reveal" data-reveal-pin="' +
+        "</span></span>" +
+        '<button type="button" class="icon-btn" data-reveal-pin="' +
         escapeAttr(phone.id) +
         '" ' +
         (phone.has_pin ? "" : "disabled") +
         ' title="' +
         escapeAttr(t("phones.revealPin")) +
+        '" aria-label="' +
+        escapeAttr(t("phones.revealPin")) +
         '"><svg viewBox="0 0 24 24" class="ic"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>' +
-        '<button type="button" class="phone-icon-btn icon-setpin" data-set-pin="' +
+        '<button type="button" class="icon-btn" data-set-pin="' +
         escapeAttr(phone.id) +
         '" title="' +
         escapeAttr(t("phones.setPin")) +
+        '" aria-label="' +
+        escapeAttr(t("phones.setPin")) +
         '"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>' +
-        "</div></div>" +
-        '<div class="phone-association">' +
-        '<label class="assoc-toggle"><input type="checkbox" class="assoc-checkbox" data-toggle-all="' +
+        "</div>" +
+        '<label class="row"><span class="row-text"><span class="row-label">' +
+        escapeHtml(t("phones.allCodesDefault")) +
+        '</span></span><span class="switch"><input type="checkbox" data-toggle-all="' +
         escapeAttr(phone.id) +
         '" ' +
         (isAll ? "checked" : "") +
-        '><span>' +
-        escapeHtml(t("phones.allCodesDefault")) +
-        "</span></label>" +
+        '><span class="switch-track"><span class="switch-thumb"></span></span></span></label>' +
         selector +
-        "</div>" +
         saveBtn +
         "</div>"
       );
@@ -3355,10 +3356,9 @@ function positionCodeDropdown() {
   const anchor = selector ? selector.querySelector(".tags-container") : null;
   if (!anchor) return;
 
-  const header = document.querySelector("#screen-phones .tab-header");
   const nav = $("bottom-nav");
   const margin = 8;
-  const topLimit = (header ? header.getBoundingClientRect().bottom : 0) + margin;
+  const topLimit = margin;
   const navTop = nav && !nav.classList.contains("hidden") ? nav.getBoundingClientRect().top : window.innerHeight;
   const bottomLimit = navTop - margin;
 
@@ -3366,7 +3366,7 @@ function positionCodeDropdown() {
   drop.style.width = Math.round(ar.width) + "px";
   drop.style.left = Math.round(ar.left) + "px";
 
-  const inner = drop.querySelector(".dropdown-list");
+  const inner = drop.querySelector(".tag-dropdown-list");
   drop.style.maxHeight = "none";
   if (inner) inner.style.maxHeight = "";
   const natural = drop.getBoundingClientRect().height;
@@ -3392,7 +3392,7 @@ function positionCodeDropdown() {
   if (height < natural) {
     drop.style.maxHeight = Math.round(height) + "px";
     if (inner) {
-      const search = drop.querySelector(".dropdown-search");
+      const search = drop.querySelector(".tag-dropdown-search");
       const chrome = (search ? search.getBoundingClientRect().height : 0) + 28;
       inner.style.maxHeight = Math.max(60, Math.round(height - chrome)) + "px";
     }
@@ -3638,7 +3638,7 @@ async function loadAccount() {
     const isPremium = user.plan_icon === "Crown";
     const planName = user.plan_display_name || user.plan || "·";
     const planEl = $("account-plan-val");
-    planEl.className = "account-info-val account-plan " + (isPremium ? "plan-premium" : "plan-free");
+    planEl.className = "row-value account-info-val account-plan " + (isPremium ? "plan-premium" : "plan-free");
     const planIcon = isPremium
       ? '<svg viewBox="0 0 24 24" class="ic"><path d="M2 20h20M3 17l2-9 5 5 2-7 2 7 5-5 2 9"/></svg>'
       : '<svg viewBox="0 0 24 24" class="ic"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
@@ -3805,15 +3805,15 @@ function renderDevices(devices) {
   list.innerHTML = "";
   devices.forEach((d) => {
     const row = document.createElement("div");
-    row.className = "device-row" + (d.is_this_device ? " is-this-device" : "");
+    row.className = "row";
     const info = document.createElement("div");
-    info.className = "device-info";
+    info.className = "row-text";
     const name = document.createElement("div");
-    name.className = "device-name";
+    name.className = "row-label device-name";
     name.textContent = (d.name || "").trim() || t("devices.unnamed");
     info.appendChild(name);
     const meta = document.createElement("div");
-    meta.className = "device-meta";
+    meta.className = "row-desc device-meta";
     meta.textContent = [d.app_version ? t("devices.version", { version: d.app_version }) : "", deviceSeenText(d)]
       .filter(Boolean)
       .join(" · ");
@@ -3821,13 +3821,13 @@ function renderDevices(devices) {
     row.appendChild(info);
     if (d.is_this_device) {
       const tag = document.createElement("span");
-      tag.className = "device-tag";
+      tag.className = "row-badge";
       tag.textContent = t("devices.thisDevice");
       row.appendChild(tag);
     } else {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "btn-ghost device-remove";
+      btn.className = "text-btn danger device-remove";
       btn.textContent = t("devices.remove");
       btn.addEventListener("click", () => confirmRemoveDevice(d));
       row.appendChild(btn);
@@ -3836,7 +3836,7 @@ function renderDevices(devices) {
   });
   if (devices.length === 0) {
     const empty = document.createElement("div");
-    empty.className = "device-empty";
+    empty.className = "sheet-empty";
     empty.textContent = t("devices.none");
     list.appendChild(empty);
   }
