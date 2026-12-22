@@ -581,6 +581,34 @@ async function changePassword(page) {
   );
 }
 
+async function passwordAnswerAfterLeaving(page) {
+  const next = randomPassword();
+
+  await press(page, "#btn-settings");
+  await openTopic(page, "security");
+  await press(page, "#change-pw-open");
+  await page.type("#cp-current", randomPassword());
+  await page.type("#cp-new", next);
+  await page.type("#cp-confirm", next);
+  await page.evaluate(() => window.__hold("change_master_password"));
+  await press(page, '#change-pw-form button[type="submit"]');
+  await page.waitForFunction(() => window.__calls.some((c) => c.cmd === "change_master_password"));
+  await press(page, "#settings-back");
+  await page.evaluate(() => window.__release("change_master_password", null));
+  await page.waitForFunction(() => !document.getElementById("cp-success").classList.contains("hidden"));
+  await press(page, "#change-pw-open");
+  const reopened = await page.evaluate(() => ({
+    success: window.__shown("#cp-success"),
+    error: window.__shown("#cp-error"),
+    empty: ["cp-current", "cp-new", "cp-confirm"].every((id) => document.getElementById(id).value === ""),
+  }));
+  check(
+    onPage(await where(page), "password") && !reopened.success && !reopened.error && reopened.empty,
+    "the password page opens clean after an answer that came while it was closed",
+    reopened
+  );
+}
+
 async function lockWhileTypingPassword(page) {
   const typed = randomPassword();
   const lengths = () => page.evaluate(() => ["cp-current", "cp-new", "cp-confirm"].map((id) => document.getElementById(id).value.length));
@@ -646,6 +674,7 @@ const SCENARIOS = [
   ["language change", { lang: "he", linked: true }, languageChange],
   ["password page", { lang: "en", linked: false }, changePassword],
   ["lock on the password page", { lang: "en", linked: false }, lockWhileTypingPassword],
+  ["password answer after leaving the page", { lang: "en", linked: false }, passwordAnswerAfterLeaving],
   ["file windows in Hebrew", { lang: "he", linked: false }, fileWindows("he")],
   ["file windows in English", { lang: "en", linked: false }, fileWindows("en")],
 ];

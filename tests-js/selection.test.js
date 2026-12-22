@@ -876,6 +876,28 @@ const scenarios = [
       check(state.sheet && !search.focused && search.text === "", "a slash over the folders sheet does not move to the search", { state, search });
     },
   },
+  {
+    name: "keyboard behind the folders sheet",
+    run: async ({ page }) => {
+      await rightClick(page, "github");
+      await click(page, "#bulk-folders");
+      const behind = await page.evaluate(() => {
+        const remove = document.getElementById("bulk-delete");
+        remove.focus();
+        return document.activeElement === remove;
+      });
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("Tab");
+      await page.keyboard.up("Shift");
+      const reached = await page.evaluate(() => !!document.activeElement.closest("#screen-main"));
+      const open = await screen(page);
+      check(open.sheet && !behind && !reached, "the actions behind an open sheet cannot take the keyboard", { open, behind, reached });
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => document.getElementById("bulk-delete").focus());
+      const back = await page.evaluate(() => document.activeElement.id);
+      check(back === "bulk-delete", "the actions take the keyboard again after the sheet closes", back);
+    },
+  },
   { name: "crowded organization code in Hebrew", lang: "he", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
   { name: "crowded organization code in English", lang: "en", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
   {

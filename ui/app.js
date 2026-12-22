@@ -1491,6 +1491,7 @@ function bulkSheetOpen() {
 function closeBulkSheet() {
   $("bulk-sheet").classList.add("hidden");
   $("bulk-sheet-body").innerHTML = "";
+  $("screen-main").inert = false;
 }
 
 function openBulkSheet(title, sections) {
@@ -1532,6 +1533,7 @@ function openBulkSheet(title, sections) {
     body.appendChild(group);
   });
   $("bulk-sheet").classList.remove("hidden");
+  $("screen-main").inert = true;
   const first = body.querySelector(".row");
   if (first) first.focus();
 }
@@ -3906,7 +3908,7 @@ let settingsPage = "root";
 
 function openSettingsPage(name) {
   const from = settingsPage;
-  if (from === "password" && name !== "password") resetChangePwForm();
+  if (from !== name && (from === "password" || name === "password")) resetChangePwForm();
   settingsPage = name;
   document.querySelectorAll("#screen-settings .settings-page").forEach((page) => {
     page.classList.toggle("hidden", page.getAttribute("data-page") !== name);
@@ -5520,8 +5522,6 @@ window.__csInternals = {
   shouldCheckUpdatesNow,
   syncRequestDecision,
   requestSync,
-  openSettingsPage,
-  settingsBack,
   positionCodeDropdown,
   updatePillFades,
   scrollActivePillIntoView,
@@ -5548,14 +5548,9 @@ window.__csInternals = {
   toggleSelectMode,
   toggleSelection,
   bulkSelectAll,
-  openBulkFolderSheet,
-  openBulkPhoneSheet,
   applyBulkFolder,
   applyBulkPhone,
   confirmBulkDelete,
-  deleteSelection,
-  copySelectedCode,
-  editSelectedCode,
   setState(patch) {
     if ("credentials" in patch) credentials = patch.credentials;
     if ("folders" in patch) folders = patch.folders;
