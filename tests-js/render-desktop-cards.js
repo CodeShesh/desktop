@@ -45,7 +45,7 @@ function answersFor(lang) {
       linked: true,
       email: "dana@example.com",
       language: null,
-      server_url: "https://account.example.com",
+      server_url: "https://account.example.test",
       last_sync_at: CLOCK_SECONDS - 70,
       needs_reauth: false,
     },

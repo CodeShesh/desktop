@@ -75,7 +75,7 @@ function answersFor(vault) {
       linked: true,
       email: "dana@example.com",
       language: null,
-      server_url: "https://account.example.com",
+      server_url: "https://account.example.test",
       last_sync_at: CLOCK_START_SECONDS - 70,
       needs_reauth: false,
     },
@@ -85,8 +85,8 @@ function answersFor(vault) {
     autostart_status: { supported: true, enabled: true },
     autotype_target: { available: false, label: "" },
     phones_list: [
-      { id: "p1", phone_e164: "+972 50 555 0142", is_disabled: false, is_primary: true, is_verified: true, has_pin: true, totp_credential_ids: null },
-      { id: "p2", phone_e164: "+972 54 555 0178", is_disabled: false, is_primary: false, is_verified: true, has_pin: true, totp_credential_ids: "s1,s3" },
+      { id: "p1", phone_e164: "+1 202 555 0142", is_disabled: false, is_primary: true, is_verified: true, has_pin: true, totp_credential_ids: null },
+      { id: "p2", phone_e164: "+1 202 555 0178", is_disabled: false, is_primary: false, is_verified: true, has_pin: true, totp_credential_ids: "s1,s3" },
     ],
     account_info: { email: "dana@example.com", plan: "premium", plan_display_name: "Premium", plan_icon: "Crown", plan_max_credentials: 50, plan_max_phones: null },
     devices_list: [

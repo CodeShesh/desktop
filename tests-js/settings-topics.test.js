@@ -15,7 +15,7 @@ const DATA_DIR = "C:\\Users\\dana\\AppData\\Roaming\\Code Shesh";
 const INSTALL_ID = "demo-install-id";
 const UPDATE = { available: true, version: "0.4.0", current_version: APP_VERSION, notes: "- First demo line\n- Second demo line" };
 
-const LINKED = { linked: true, email: EMAIL, language: null, server_url: "https://account.example.com", last_sync_at: 1798000000, needs_reauth: false };
+const LINKED = { linked: true, email: EMAIL, language: null, server_url: "https://account.example.test", last_sync_at: 1798000000, needs_reauth: false };
 const UNLINKED = { linked: false };
 
 const TOPICS = {

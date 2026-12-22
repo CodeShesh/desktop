@@ -83,8 +83,8 @@ function stubApp(vault, options) {
     app_runtime_info: { app_version: "0.0.0", os_version: "Windows" },
     autostart_status: { supported: true, enabled: false },
     phones_list: [
-      { id: "phone-on", phone_e164: "+972500000001", is_disabled: false, is_primary: true, is_verified: true, totp_credential_ids: "" },
-      { id: "phone-off", phone_e164: "+972500000002", is_disabled: true, is_primary: false, is_verified: true, totp_credential_ids: "" },
+      { id: "phone-on", phone_e164: "+12025550101", is_disabled: false, is_primary: true, is_verified: true, totp_credential_ids: "" },
+      { id: "phone-off", phone_e164: "+12025550102", is_disabled: true, is_primary: false, is_verified: true, totp_credential_ids: "" },
     ],
     ...options.answers,
   };
@@ -550,7 +550,7 @@ const scenarios = [
   {
     name: "phones with every number disabled",
     answers: {
-      phones_list: [{ id: "phone-off", phone_e164: "+972500000002", is_disabled: true, is_primary: true, is_verified: true, totp_credential_ids: "" }],
+      phones_list: [{ id: "phone-off", phone_e164: "+12025550102", is_disabled: true, is_primary: true, is_verified: true, totp_credential_ids: "" }],
     },
     run: async ({ page }) => {
       const loadedBefore = (await callsOf(page, "phones_list")).length;

@@ -44,7 +44,7 @@ async function openApp(context, port, lang) {
       autolock_get: { minutes: 0 },
       codes_now: [],
       list_data: { credentials: [], folders: [], collections: [], organization_name: null },
-      link_status: { linked: true, email: "dana@example.com", language: null, server_url: "https://account.example.com", last_sync_at: 1798000000, needs_reauth: false },
+      link_status: { linked: true, email: "dana@example.com", language: null, server_url: "https://account.example.test", last_sync_at: 1798000000, needs_reauth: false },
       sync_now: { pulled: 0, pushed: 0, deleted: 0, errors: [] },
       analytics_carry_over: true,
       analytics_enabled: false,
