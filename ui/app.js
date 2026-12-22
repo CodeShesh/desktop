@@ -1484,6 +1484,12 @@ function deleteSelection() {
   else confirmBulkDelete();
 }
 
+const BEHIND_BULK_SHEET = ["screen-main", "update-banner"];
+
+function setBehindBulkSheetInert(inert) {
+  BEHIND_BULK_SHEET.forEach((id) => { $(id).inert = inert; });
+}
+
 function bulkSheetOpen() {
   return !$("bulk-sheet").classList.contains("hidden");
 }
@@ -1491,7 +1497,7 @@ function bulkSheetOpen() {
 function closeBulkSheet() {
   $("bulk-sheet").classList.add("hidden");
   $("bulk-sheet-body").innerHTML = "";
-  $("screen-main").inert = false;
+  setBehindBulkSheetInert(false);
 }
 
 function openBulkSheet(title, sections) {
@@ -1533,7 +1539,7 @@ function openBulkSheet(title, sections) {
     body.appendChild(group);
   });
   $("bulk-sheet").classList.remove("hidden");
-  $("screen-main").inert = true;
+  setBehindBulkSheetInert(true);
   const first = body.querySelector(".row");
   if (first) first.focus();
 }
@@ -5391,7 +5397,7 @@ function wireGlobalKeys() {
         if (openModal.id === "folders-modal") closeFoldersModal();
         else if (openModal.id === "bulk-sheet") closeBulkSheet();
         else openModal.classList.add("hidden");
-        confirmCb = null;
+        if (openModal.id === "confirm-modal") confirmCb = null;
         return;
       }
       if (selectMode) {

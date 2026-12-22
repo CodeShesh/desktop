@@ -898,6 +898,48 @@ const scenarios = [
       check(back === "bulk-delete", "the actions take the keyboard again after the sheet closes", back);
     },
   },
+  {
+    name: "update notice behind the folders sheet",
+    run: async ({ page }) => {
+      await page.evaluate(() => showUpdateBanner({ version: "9.9.9", notes: "" }));
+      await rightClick(page, "github");
+      await click(page, "#bulk-folders");
+      const notice = () => page.evaluate(() => {
+        const install = document.getElementById("update-banner-now");
+        const shown = install.getClientRects().length > 0;
+        install.focus();
+        const focused = document.activeElement === install;
+        install.blur();
+        return { shown, focused };
+      });
+      const behind = await notice();
+      const open = await screen(page);
+      check(open.sheet && behind.shown && !behind.focused, "the update notice behind an open sheet cannot take the keyboard", { open, behind });
+      await page.keyboard.press("Escape");
+      const after = await notice();
+      check(after.shown && after.focused, "the update notice takes the keyboard again after the sheet closes", after);
+    },
+  },
+  {
+    name: "delete question under the folders sheet",
+    run: async ({ page }) => {
+      await rightClick(page, "mail");
+      await page.focus("#bulk-folders");
+      await page.keyboard.press("Delete");
+      await page.keyboard.press("Enter");
+      const covered = await screen(page);
+      await page.keyboard.press("Escape");
+      const uncovered = await screen(page);
+      await click(page, "#confirm-yes");
+      const confirmed = await showsToast(page, "codes.bulk.deleteDone", 1);
+      const calls = await callsOf(page, "credential_delete");
+      check(
+        covered.confirm && covered.sheet && uncovered.confirm && !uncovered.sheet && confirmed && calls.length === 1 && calls[0].id === "mail",
+        "a delete question that a sheet covered still deletes after the sheet closes",
+        { covered, uncovered, confirmed, calls }
+      );
+    },
+  },
   { name: "crowded organization code in Hebrew", lang: "he", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
   { name: "crowded organization code in English", lang: "en", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
   {
