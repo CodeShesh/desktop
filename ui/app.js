@@ -2727,6 +2727,7 @@ function renderSyncChip() {
   const local = $("sync-local");
   if (!chip || !label) return;
 
+  $("header-connect").classList.toggle("hidden", !!linkState.linked);
   if (!linkState.linked) {
     chip.classList.add("hidden");
     if (timeEl) timeEl.classList.add("hidden");

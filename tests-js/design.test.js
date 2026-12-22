@@ -36,7 +36,8 @@ const TOKENS = {
 };
 
 const UNLOCK_LABEL = { he: "כניסה", en: "Unlock" };
-const WIDTH_TOO_NARROW_FOR_ONE_STATUS_LINE = 340;
+const LEAST_AIR_BESIDE_CONNECT = 8;
+const HALF_A_PIXEL = 0.5;
 const SMALLEST_WINDOW = { width: 420, height: 640 };
 const MAX_TAB_STOPS = 30;
 
@@ -56,6 +57,7 @@ const LIST_DATA = {
   organization_name: "Acme",
 };
 const WITHOUT_ACCOUNT = { link_status: { linked: false } };
+const HEADERS_WITH_ACCOUNT = new Map();
 const SYNCED_LOCAL_AND_ORGANIZATION_CODES = {
   list_data: {
     ...LIST_DATA,
@@ -440,7 +442,8 @@ async function verifyAddSheet(page, context) {
 }
 
 async function verifyCodes(page, context) {
-  const { label } = context;
+  const { label, lang, theme } = context;
+  HEADERS_WITH_ACCOUNT.set(`${lang} ${theme}`, await readHeader(page));
   await checkInlineStart(page, context, "#fab-add", "the add button");
   checkHairline(await readHairline(page, ".code-card", "::after"), context, "code rows", 68);
   await checkDigits(page, context, ".code-card [data-code]", CREDENTIALS.length);
@@ -465,19 +468,39 @@ async function verifyCodes(page, context) {
   );
 }
 
-function readConnectButton(page) {
+function readHeader(page) {
   return page.evaluate(() => {
-    const button = document.getElementById("header-connect");
-    const status = button.previousElementSibling;
-    const style = getComputedStyle(button);
     const edges = (el) => {
       const { left, right, top, bottom, height } = el.getBoundingClientRect();
       return { left, right, top, bottom, height };
     };
+    const shown = (selector) => [...document.querySelectorAll(selector)].filter((el) => el.checkVisibility());
+    const inlineStart = (box) => (getComputedStyle(document.documentElement).direction === "rtl" ? box.right : box.left);
+    const logo = edges(document.querySelector(".topbar-logo"));
+    const name = edges(document.querySelector(".topbar-name"));
+    const status = edges(shown(".topbar .sync-line")[0]);
     return {
-      button: edges(button),
-      status: edges(status),
-      statusText: status.textContent,
+      height: document.querySelector(".topbar").getBoundingClientRect().height,
+      brandBlock: [
+        logo.left, logo.right, logo.top, logo.bottom,
+        inlineStart(name), name.top, name.bottom,
+        inlineStart(status), status.top, status.bottom,
+      ],
+      brand: edges(document.querySelector(".topbar-brand")),
+      icons: shown(".topbar-actions .icon-btn").map(edges),
+      iconDrawings: shown(".topbar-actions .icon-btn .ic").map(edges),
+    };
+  });
+}
+
+function readConnectButton(page) {
+  return page.evaluate(() => {
+    const button = document.getElementById("header-connect");
+    const style = getComputedStyle(button);
+    const { left, right, top, bottom, height } = button.getBoundingClientRect();
+    return {
+      box: { left, right, top, bottom, height },
+      insideStatusLine: !!button.closest(".sync-line"),
       label: button.textContent,
       catalogLabel: t("sync.connect"),
       fontSize: style.fontSize,
@@ -515,15 +538,37 @@ async function verifyConnectButton(page, context) {
   const { label, lang, theme } = context;
   const one = await readConnectButton(page);
   check(
-    one.button.height === 32 && one.fontSize === "14px" && one.fontWeight === "600" && one.padding.join() === "16px,16px",
+    one.box.height === 32 && one.fontSize === "14px" && one.fontWeight === "600" && one.padding.join() === "16px,16px",
     `${label}: the connect button is 32px high with a 14px semibold label and 16px at each side`,
     one
   );
   check(one.background === TOKENS[theme].accent, `${label}: the connect button is filled with the accent colour`, one.background);
   check(one.label !== "" && one.label === one.catalogLabel, `${label}: the connect button carries its catalog text`, one);
-  const sameLine = one.button.top < one.status.bottom && one.button.bottom > one.status.top;
-  const afterStatus = lang === "he" ? one.button.right <= one.status.left : one.button.left >= one.status.right;
-  check(one.statusText !== "" && sameLine && afterStatus, `${label}: the connect button sits on the status line, after the status`, one);
+
+  const header = await readHeader(page);
+  const middle = (box) => (box.top + box.bottom) / 2;
+  const apart = (a, b) => Math.max(a.left - b.right, b.left - a.right);
+  const nearest = (boxes) => Math.min(...boxes.map((box) => apart(one.box, box)));
+  check(
+    header.icons.length > 0 && header.icons.every((icon) => Math.abs(middle(icon) - middle(one.box)) < HALF_A_PIXEL),
+    `${label}: the connect button is centred on the height of the header icons`,
+    { button: one.box, icons: header.icons }
+  );
+  const air = { toBrand: apart(one.box, header.brand), toIconDrawing: nearest(header.iconDrawings), toIconButton: nearest(header.icons) };
+  check(
+    !one.insideStatusLine &&
+      Math.abs(air.toBrand - air.toIconDrawing) < HALF_A_PIXEL &&
+      air.toBrand >= LEAST_AIR_BESIDE_CONNECT &&
+      air.toIconButton >= 0,
+    `${label}: the connect button sits in the middle between the brand block and the icons`,
+    air
+  );
+  const withAccount = HEADERS_WITH_ACCOUNT.get(`${lang} ${theme}`);
+  check(
+    !!withAccount && withAccount.height === header.height && withAccount.brandBlock.join() === header.brandBlock.join(),
+    `${label}: the logo, the name, the status and the header height are where they are with an account`,
+    { withAccount, withoutAccount: header }
+  );
 
   let reached = false;
   for (let i = 0; i < MAX_TAB_STOPS && !reached; i++) {
@@ -535,20 +580,6 @@ async function verifyConnectButton(page, context) {
     reached && ring.focused && ring.outline === "2px solid" && ring.reach > 0 && ring.cutBy.length === 0,
     `${label}: the keyboard reaches the connect button and its focus ring shows whole`,
     ring
-  );
-
-  await page.setViewport({ width: WIDTH_TOO_NARROW_FOR_ONE_STATUS_LINE, height: 680 });
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const narrow = await readConnectButton(page);
-  const line = await page.evaluate(() => {
-    const { left, right } = document.getElementById("sync-local").getBoundingClientRect();
-    return { left, right };
-  });
-  check(
-    narrow.button.top >= narrow.status.bottom && narrow.button.height === 32 &&
-      narrow.button.left >= line.left && narrow.button.right <= line.right,
-    `${label}: without room on the status line the connect button moves to its own line under the status`,
-    { narrow, line }
   );
 }
 

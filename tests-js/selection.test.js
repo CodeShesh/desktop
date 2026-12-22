@@ -1157,7 +1157,9 @@ const scenarios = [
     answers: WITHOUT_ACCOUNT,
     run: async ({ page }) => {
       await rightClick(page, "mail");
-      const hidden = await settles(page, () => !document.getElementById("header-connect").checkVisibility({ visibilityProperty: true }));
+      const hidden = await settles(page, () =>
+        [...document.querySelectorAll(".topbar button")].every((button) => !button.checkVisibility({ visibilityProperty: true }))
+      );
       const stops = [];
       for (let i = 0; i < MAX_TAB_STOPS; i++) {
         await page.keyboard.press("Tab");
