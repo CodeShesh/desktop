@@ -1311,7 +1311,7 @@ const QR_SOURCES = {
       const path = await dialog.open({
         multiple: false,
         directory: false,
-        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"] }],
+        filters: [{ name: t("fileDialog.images"), extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"] }],
       });
       if (!path) return null;
       return invoke("qr_from_image_path", { path });
@@ -2542,7 +2542,7 @@ function openConfirm(text, cb, opts) {
   confirmCb = cb;
   $("confirm-no").classList.remove("hidden");
   const yes = $("confirm-yes");
-  yes.className = opts && opts.primary ? "btn-primary" : "btn-danger";
+  yes.className = opts && opts.primary ? "text-btn strong" : "text-btn strong danger";
   yes.textContent = (opts && opts.label) || t("common.delete");
   $("confirm-modal").classList.remove("hidden");
 }
@@ -2552,7 +2552,7 @@ function openAlert(text) {
   confirmCb = null;
   $("confirm-no").classList.add("hidden");
   const yes = $("confirm-yes");
-  yes.className = "btn-primary";
+  yes.className = "text-btn strong";
   yes.textContent = t("common.ok");
   $("confirm-modal").classList.remove("hidden");
 }
@@ -2584,6 +2584,9 @@ function codeLimitMessage() {
 
 let renamingFolderId = null;
 
+const FOLDER_TILE =
+  '<span class="row-tile"><svg viewBox="0 0 24 24" class="ic"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>';
+
 function foldersModalOpen() {
   const m = $("folders-modal");
   return !!m && !m.classList.contains("hidden");
@@ -2607,15 +2610,16 @@ function renderFoldersManage() {
   $("folders-empty").classList.toggle("hidden", folders.length > 0);
   folders.forEach((f) => {
     const item = document.createElement("div");
-    item.className = "folder-manage-item";
+    item.className = "row has-tile";
     item.innerHTML =
-      '<span class="fname">' + escapeHtml(f.name) + "</span>" +
-      '<div class="folder-manage-actions">' +
-      '<button class="folder-action-btn" data-act="rename" title="' + escapeAttr(t("folders.rename")) + '">' +
+      FOLDER_TILE +
+      '<span class="row-text"><span class="row-label" dir="auto">' + escapeHtml(f.name) + "</span></span>" +
+      '<button type="button" class="icon-btn small" data-act="rename" title="' + escapeAttr(t("folders.rename")) +
+      '" aria-label="' + escapeAttr(t("folders.rename")) + '">' +
       '<svg viewBox="0 0 24 24" class="ic"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
-      '<button class="folder-action-btn danger" data-act="delete" title="' + escapeAttr(t("folders.delete")) + '">' +
-      '<svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>' +
-      "</div>";
+      '<button type="button" class="icon-btn small danger" data-act="delete" title="' + escapeAttr(t("folders.delete")) +
+      '" aria-label="' + escapeAttr(t("folders.delete")) + '">' +
+      '<svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>';
     item.querySelector('[data-act="rename"]').onclick = () => beginRename(item, f);
     item.querySelector('[data-act="delete"]').onclick = () => confirmDeleteFolder(f);
     wrap.appendChild(item);
@@ -2624,22 +2628,27 @@ function renderFoldersManage() {
 
 function beginRename(item, f) {
   renamingFolderId = f.id;
-  item.innerHTML = "";
+  item.innerHTML = FOLDER_TILE;
   const input = document.createElement("input");
   input.type = "text";
+  input.className = "row-field";
   input.value = f.name;
-  const actions = document.createElement("div");
-  actions.className = "folder-manage-actions";
+  input.setAttribute("aria-label", t("folders.rename"));
   const save = document.createElement("button");
-  save.className = "folder-action-btn";
+  save.type = "button";
+  save.className = "icon-btn small";
+  save.title = t("common.save");
+  save.setAttribute("aria-label", t("common.save"));
   save.innerHTML = '<svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg>';
   const cancel = document.createElement("button");
-  cancel.className = "folder-action-btn";
+  cancel.type = "button";
+  cancel.className = "icon-btn small";
+  cancel.title = t("common.cancel");
+  cancel.setAttribute("aria-label", t("common.cancel"));
   cancel.innerHTML = '<svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>';
-  actions.appendChild(save);
-  actions.appendChild(cancel);
   item.appendChild(input);
-  item.appendChild(actions);
+  item.appendChild(save);
+  item.appendChild(cancel);
   input.focus();
   input.select();
   const commit = async () => {
@@ -4469,8 +4478,7 @@ async function doExport() {
       path,
       exportPassword: exportIsEncrypted() ? $("export-enc-pw").value : null,
     });
-    const msg = t("exportImport.exportSuccess", { count });
-    $("export-success").textContent = msg;
+    $("export-success").textContent = tCount("exportImport.exportSuccess", count);
     $("export-success").classList.remove("hidden");
     setTimeout(() => {
       if (!$("export-modal").classList.contains("hidden")) closeExport();
@@ -4489,14 +4497,15 @@ function renderImportSources() {
   IMPORT_SOURCES.forEach((src) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "src-card";
+    btn.className = "row has-tile";
     btn.dataset.source = src.id;
     const logo = src.logo
       ? '<img src="' + src.logo + '" alt="" />'
       : '<svg viewBox="0 0 24 24" class="ic"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>';
     btn.innerHTML =
-      '<span class="src-card-logo">' + logo + "</span>" +
-      '<span class="src-card-name" data-i18n="exportImport.importSrc_' + src.id + '"></span>';
+      '<span class="row-tile">' + logo + "</span>" +
+      '<span class="row-text"><span class="row-label" data-i18n="exportImport.importSrc_' + src.id + '"></span></span>' +
+      '<svg viewBox="0 0 24 24" class="ic row-chevron"><path d="M9 18l6-6-6-6"/></svg>';
     btn.addEventListener("click", () => selectImportSource(src.id));
     grid.appendChild(btn);
   });
@@ -4660,9 +4669,9 @@ async function importPickFile(mode) {
   if (!dialog) return;
   const filters =
     mode === "qr"
-      ? [{ name: "QR / text", extensions: IMPORT_IMAGE_EXTS.concat(["txt"]) }]
+      ? [{ name: t("fileDialog.qrOrText"), extensions: IMPORT_IMAGE_EXTS.concat(["txt"]) }]
       : [{
-          name: "Authenticator export",
+          name: t("fileDialog.authExport"),
           extensions: (importSource && IMPORT_DOC_EXTS[importSource.id]) || ["json", "csv", "txt"],
         }];
   await runImportAction(async () => {
@@ -4730,7 +4739,7 @@ function renderImportPreview() {
       .join("");
     const tr = document.createElement("tr");
     tr.innerHTML =
-      '<td class="col-check"><input type="checkbox" ' + (row.selected ? "checked" : "") + " /></td>" +
+      '<td class="col-check"><input type="checkbox" class="check" ' + (row.selected ? "checked" : "") + " /></td>" +
       '<td class="cell-label">' + escapeHtml(row.item.label || "") + "</td>" +
       '<td class="cell-account" dir="ltr">' + escapeHtml(row.item.account || "·") + "</td>" +
       '<td class="cell-secret" dir="ltr">' + escapeHtml(masked) + "</td>" +
@@ -4792,10 +4801,10 @@ async function doImport() {
     }
     if (res.limit_skipped > 0) {
       const max = res.limit_max != null ? res.limit_max : (codeQuota() || {}).max;
-      const key = res.limit_skipped === 1
-        ? "exportImport.importLimitSkippedOne"
-        : "exportImport.importLimitSkipped";
-      const limitMsg = t(key, { count: res.limit_skipped, max });
+      const limitMsg = max == null
+        ? tCount("exportImport.importLimitSkippedNoMax", res.limit_skipped)
+        : t(res.limit_skipped === 1 ? "exportImport.importLimitSkippedOne" : "exportImport.importLimitSkipped",
+            { count: res.limit_skipped, max });
       if (res.imported === 0) {
         openAlert(limitMsg);
         return;
@@ -5114,8 +5123,6 @@ function wire() {
 
   $("import-open").addEventListener("click", openImport);
   $("import-cancel").addEventListener("click", closeImport);
-  $("import-cancel2").addEventListener("click", closeImport);
-  $("import-cancel3").addEventListener("click", closeImport);
   $("import-back-source").addEventListener("click", () => {
     hideError("import-error");
     showImportStep("source");
