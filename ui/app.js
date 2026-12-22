@@ -226,6 +226,7 @@ const TAB_SCREENS = { main: "codes", phones: "phones", account: "account" };
 
 function showScreen(name) {
   const leavesSelection = name !== "main" && selectMode;
+  if (currentScreen === "settings" && name !== "settings") resetChangePwForm();
   if (leavesSelection) {
     selectMode = false;
     selectedIds = [];
@@ -892,7 +893,7 @@ function orgBadgeHtml(c) {
     escapeAttr(orgCodeTooltip(c)) +
     '">' +
     ORG_GLYPH +
-    "<span>" +
+    '<span dir="auto">' +
     escapeHtml(c.shared_by || t("codes.orgBadge")) +
     "</span></span>"
   );
@@ -1016,7 +1017,7 @@ function renderCodes() {
       '<span class="code-next" data-next></span>' +
       '<span class="code-copied">' + escapeHtml(t("codes.copied")) + "</span>" +
       "</div>" +
-      '<div class="code-ring" data-ring aria-hidden="true"><span data-secs></span>' +
+      '<div class="code-ring" data-ring role="img"><span data-secs></span>' +
       '<svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></div>' +
       '<div class="code-actions">' +
       '<button type="button" class="icon-btn" data-act="edit" title="' + editTitle + '" aria-label="' + editTitle + '">' +
@@ -1122,9 +1123,12 @@ function tickCountdowns() {
       ring.classList.toggle("warning", state === "warning");
       ring.classList.toggle("urgent", state === "urgent");
     }
-    if (num) {
+    if (ring && num) {
       const whole = String(Math.ceil(secondsLeft));
-      if (num.textContent !== whole) num.textContent = whole;
+      if (num.textContent !== whole) {
+        num.textContent = whole;
+        ring.setAttribute("aria-label", t("palette.secondsLeft", { seconds: whole }));
+      }
     }
     const digits = card.querySelector("[data-code]");
     if (digits) {
@@ -1437,14 +1441,16 @@ function renderBulkBar() {
   const on = selectMode && currentScreen === "main";
   bar.classList.toggle("hidden", !on);
   renderBottomNav(currentScreen);
+  const chosen = on ? selectedCredentials() : [];
+  const n = chosen.length;
+  if (n === 0 && bulkSheetOpen()) closeBulkSheet();
   if (!on) {
     $("select-notes").classList.add("hidden");
     return;
   }
-  const chosen = selectedCredentials();
-  const n = chosen.length;
   const only = n === 1 ? chosen[0] : null;
-  $("bulk-count-label").textContent = tCount("codes.bulk.selected", n);
+  const countLabel = tCount("codes.bulk.selected", n);
+  if ($("bulk-count-label").textContent !== countLabel) $("bulk-count-label").textContent = countLabel;
   $("bulk-copy").classList.toggle("hidden", !only);
   $("bulk-copy").disabled = !only || !codeMap[only.id];
   $("bulk-edit").classList.toggle("hidden", !only);
@@ -1630,9 +1636,10 @@ function confirmBulkDelete() {
   const message =
     tCount(anySynced ? "codes.bulk.deleteConfirmSynced" : "codes.bulk.deleteConfirm", deletable) +
     (sharedCount > 0 ? " " + tCount("codes.bulk.deleteOrgKept", sharedCount) : "");
+  const ids = chosen.map((c) => c.id);
   openConfirm(message, async () => {
     try {
-      const removed = await invoke("credentials_bulk_delete", { ids: [...selectedIds] });
+      const removed = await invoke("credentials_bulk_delete", { ids });
       await loadData();
       requestSync();
       toast(tCount("codes.bulk.deleteDone", removed));
@@ -5376,11 +5383,20 @@ function wireGlobalKeys() {
       }
       if (forcedModalOpen() || policyWallOpen()) { e.preventDefault(); return; }
       if (contextMenuOpen()) return;
-      if (selectMode && !document.querySelector(".modal-overlay:not(.hidden)")) {
+      const openModals = document.querySelectorAll(".modal-overlay:not(.hidden)");
+      const openModal = openModals[openModals.length - 1];
+      if (openModal) {
+        if (openModal.id === "folders-modal") closeFoldersModal();
+        else if (openModal.id === "bulk-sheet") closeBulkSheet();
+        else openModal.classList.add("hidden");
+        confirmCb = null;
+        return;
+      }
+      if (selectMode) {
         exitSelectMode();
         return;
       }
-      if (!document.querySelector(".modal-overlay:not(.hidden)") && collapseUpdateNotes()) return;
+      if (collapseUpdateNotes()) return;
       if (currentScreen === "main" && $("search-input").value) {
         clearInputField("search-input", "search-clear", renderCodes);
         $("search-input").focus();
@@ -5391,22 +5407,14 @@ function wireGlobalKeys() {
         closePhoneDropdown();
         return;
       }
-      const openModals = document.querySelectorAll(".modal-overlay:not(.hidden)");
-      const openModal = openModals[openModals.length - 1];
-      if (openModal) {
-        if (openModal.id === "folders-modal") closeFoldersModal();
-        else openModal.classList.add("hidden");
-        confirmCb = null;
-        return;
-      }
       if (currentScreen === "settings") settingsBack();
       else if (currentScreen === "edit") showScreen("main");
       return;
     }
     const tag = (e.target.tagName || "").toLowerCase();
     const inField = tag === "input" || tag === "textarea" || tag === "select";
-    if (selectMode && currentScreen === "main" && !inField && !contextMenuOpen() &&
-        !document.querySelector(".modal-overlay:not(.hidden)")) {
+    if (document.querySelector(".modal-overlay:not(.hidden)")) return;
+    if (selectMode && currentScreen === "main" && !inField && !contextMenuOpen()) {
       if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
         bulkSelectAll();

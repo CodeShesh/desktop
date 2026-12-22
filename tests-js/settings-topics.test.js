@@ -581,6 +581,27 @@ async function changePassword(page) {
   );
 }
 
+async function lockWhileTypingPassword(page) {
+  const typed = randomPassword();
+  const lengths = () => page.evaluate(() => ["cp-current", "cp-new", "cp-confirm"].map((id) => document.getElementById(id).value.length));
+
+  await press(page, "#btn-settings");
+  await openTopic(page, "security");
+  await press(page, "#change-pw-open");
+  await page.type("#cp-current", randomPassword());
+  await page.type("#cp-new", typed);
+  await page.type("#cp-confirm", typed);
+  const before = await lengths();
+  await page.evaluate(() => window.__emit("vault-locked"));
+  await page.waitForFunction(() => window.currentScreen === "unlock" && window.__shown("#unlock-pw"));
+  const after = await lengths();
+  check(
+    before.every((length) => length > 0) && same(after, [0, 0, 0]),
+    "a lock empties the password fields that were typed in Settings",
+    { before, after }
+  );
+}
+
 function fileWindows(lang) {
   const steps = {
     images: async (page) => {
@@ -624,6 +645,7 @@ const SCENARIOS = [
   ["update notes", { lang: "en", linked: true }, updateNotes],
   ["language change", { lang: "he", linked: true }, languageChange],
   ["password page", { lang: "en", linked: false }, changePassword],
+  ["lock on the password page", { lang: "en", linked: false }, lockWhileTypingPassword],
   ["file windows in Hebrew", { lang: "he", linked: false }, fileWindows("he")],
   ["file windows in English", { lang: "en", linked: false }, fileWindows("en")],
 ];

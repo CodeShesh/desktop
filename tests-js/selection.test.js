@@ -12,6 +12,11 @@ const MAX_TAB_STOPS = 30;
 const ALL_ACTIONS = ["bulk-copy", "bulk-edit", "bulk-folders", "bulk-phones", "bulk-delete"];
 const ACTION_LABELS = [catalog.menu.copyCode, catalog.menu.edit, catalog.codes.bulk.folders, catalog.codes.bulk.phones, catalog.codes.bulk.delete];
 const MANY_ACTIONS = ["bulk-folders", "bulk-phones", "bulk-delete"];
+const SUBPIXEL = 0.5;
+const CROWDED_CODE = {
+  account: "dana.operations.and.infrastructure@accounts.example.com",
+  shared_by: "Northwind International Trading Partners",
+};
 
 const failures = [];
 let passed = 0;
@@ -47,7 +52,7 @@ function demoVault() {
 }
 
 function stubApp(vault, options) {
-  localStorage.setItem("cs_lang", "en");
+  localStorage.setItem("cs_lang", options.lang);
   window.__calls = [];
   window.__fallbackCopies = [];
   window.__fallbackCopyWorks = false;
@@ -243,14 +248,85 @@ function showsToast(page, key, count) {
   }, key, count ?? null);
 }
 
+function sheetContent(page) {
+  return page.evaluate(() => ({
+    screen: window.currentScreen,
+    hidden: document.getElementById("bulk-sheet").classList.contains("hidden"),
+    rows: document.getElementById("bulk-sheet-body").childElementCount,
+  }));
+}
+
+function searchField(page) {
+  return page.evaluate(() => {
+    const field = document.getElementById("search-input");
+    return { text: field.value, focused: document.activeElement === field };
+  });
+}
+
+async function syncWithout(page, id) {
+  await page.evaluate((gone) => {
+    window.__removeFromVault(gone);
+    window.__listeners["tray-action"]({ payload: "sync" });
+  }, id);
+  await until(page, (sel) => !document.querySelector(sel) && !window.__csInternals.getState().syncing, row(id));
+}
+
+function rings(page) {
+  return page.evaluate(() => [...document.querySelectorAll("#codes-list .code-ring")].map((ring) => ({
+    seconds: ring.querySelector("[data-secs]").textContent,
+    role: ring.getAttribute("role"),
+    hidden: ring.hasAttribute("aria-hidden"),
+    label: ring.getAttribute("aria-label"),
+  })));
+}
+
+function readsItsSeconds(ring) {
+  return ring.seconds !== "" && ring.role === "img" && !ring.hidden &&
+    ring.label === catalog.palette.secondsLeft.replace("{seconds}", ring.seconds);
+}
+
+async function crowdedRow({ page }) {
+  await rightClick(page, "wiki");
+  const state = await screen(page);
+  const layout = await page.evaluate(async (sel, slack) => {
+    await document.fonts.ready;
+    const card = document.querySelector(sel);
+    const info = card.querySelector(".code-info").getBoundingClientRect();
+    const value = card.querySelector(".code-value").getBoundingClientRect();
+    const sub = card.querySelector(".code-sub");
+    const parts = [sub, ...sub.querySelectorAll("*")].map((el) => ({
+      name: el.getAttribute("class") || el.tagName, box: el.getBoundingClientRect(),
+    }));
+    const outside = parts.filter(({ box }) =>
+      box.left < info.left - slack || box.right > info.right + slack ||
+      box.top < info.top - slack || box.bottom > info.bottom + slack);
+    const overDigits = parts.filter(({ box }) =>
+      box.left < value.right - slack && box.right > value.left + slack &&
+      box.top < value.bottom - slack && box.bottom > value.top + slack);
+    const widthOf = (part) => Math.round(sub.querySelector(part).getBoundingClientRect().width);
+    return {
+      lang: document.documentElement.lang,
+      info: [info.left, info.right].map(Math.round),
+      value: [value.left, value.right].map(Math.round),
+      outside: outside.map(({ name, box }) => [name, Math.round(box.left), Math.round(box.right)]),
+      overDigits: overDigits.map(({ name }) => name),
+      widths: { account: widthOf(".code-account"), org: widthOf(".code-org"), rejected: widthOf(".code-rejected") },
+    };
+  }, row("wiki"), SUBPIXEL);
+  const tagsShow = hasSelected(state, "wiki") && layout.widths.org > 0 && layout.widths.rejected > 0;
+  check(tagsShow && layout.outside.length === 0, `both tags and the account stay inside the text column (${layout.lang})`, layout);
+  check(tagsShow && layout.overDigits.length === 0, `no tag covers the digits (${layout.lang})`, layout);
+}
+
 const pageErrors = [];
 
 async function openApp(browser, port, options) {
   const vault = demoVault();
+  for (const c of vault.credentials) Object.assign(c, (options.changedCodes || {})[c.id]);
   const page = await browser.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));
   await page.setViewport({ width: 420, height: 680, deviceScaleFactor: 1, hasTouch: !!options.touch });
-  await page.evaluateOnNewDocument(stubApp, vault, { answers: options.answers || {} });
+  await page.evaluateOnNewDocument(stubApp, vault, { answers: options.answers || {}, lang: options.lang || "en" });
   await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: "networkidle0" });
   await until(page, (rows) =>
     !!window.__csInternals &&
@@ -654,21 +730,14 @@ const scenarios = [
   {
     name: "sync removes a selected code",
     run: async ({ page }) => {
-      const syncWithout = async (id) => {
-        await page.evaluate((gone) => {
-          window.__removeFromVault(gone);
-          window.__listeners["tray-action"]({ payload: "sync" });
-        }, id);
-        await until(page, (sel) => !document.querySelector(sel) && !window.__csInternals.getState().syncing, row(id));
-      };
       await rightClick(page, "mail");
       await rightClick(page, "github");
-      await syncWithout("mail");
+      await syncWithout(page, "mail");
       const one = await screen(page);
       const count = await page.evaluate(() => tCount("codes.bulk.selected", 1));
       check(hasSelected(one, "github") && one.count === count, "a selected code that a sync removes leaves the selection", one);
       check(offers(one, ALL_ACTIONS), "the bar then offers the actions of the one code left", one);
-      await syncWithout("github");
+      await syncWithout(page, "github");
       const none = await screen(page);
       check(hasSelected(none) && same(none.disabled, MANY_ACTIONS), "when a sync removes the last selected code the actions are disabled", none);
     },
@@ -723,6 +792,118 @@ const scenarios = [
       await rightClick(page, "bank");
       const two = await screen(page);
       check(hasSelected(two, "wiki", "bank") && two.notes.length === 0, "two selected codes show no note", two);
+    },
+  },
+  {
+    name: "selection changed behind the delete question",
+    answers: { credentials_bulk_delete: 2 },
+    run: async ({ page }) => {
+      await rightClick(page, "github");
+      await rightClick(page, "mail");
+      await page.focus(row("notes"));
+      await page.keyboard.press("Delete");
+      const asked = await screen(page);
+      const question = await page.evaluate(() => tCount("codes.bulk.deleteConfirmSynced", 2));
+      await page.keyboard.press("Enter");
+      const toggled = await screen(page);
+      await click(page, "#confirm-yes");
+      await until(page, () => window.__calls.some((c) => c.cmd === "credentials_bulk_delete"));
+      const calls = await callsOf(page, "credentials_bulk_delete");
+      check(
+        asked.confirm && asked.confirmText === question && asked.focusedRow === "notes" &&
+          toggled.confirm && hasSelected(toggled, "github", "mail", "notes") &&
+          calls.length === 1 && same(calls[0].ids, ["github", "mail"]),
+        "a delete removes only the codes the question was about",
+        { asked, toggled, calls }
+      );
+    },
+  },
+  {
+    name: "lock over the folders sheet",
+    run: async ({ page }) => {
+      await rightClick(page, "mail");
+      await click(page, "#bulk-folders");
+      const open = await sheetContent(page);
+      await page.evaluate(() => window.__listeners["vault-locked"]({}));
+      await until(page, () => window.currentScreen === "unlock");
+      const locked = await sheetContent(page);
+      check(!open.hidden && open.rows > 0 && locked.hidden && locked.rows === 0, "a lock closes and empties the folders sheet", { open, locked });
+    },
+  },
+  {
+    name: "sync removes the selected code under the folders sheet",
+    run: async ({ page }) => {
+      await rightClick(page, "mail");
+      await click(page, "#bulk-folders");
+      const open = await sheetContent(page);
+      await syncWithout(page, "mail");
+      const left = await sheetContent(page);
+      const state = await screen(page);
+      check(
+        !open.hidden && open.rows > 0 && left.hidden && left.rows === 0 && hasSelected(state),
+        "the folders sheet closes when a sync leaves nothing selected",
+        { open, left, state }
+      );
+    },
+  },
+  {
+    name: "Escape over the folders sheet during a search",
+    run: async ({ page }) => {
+      await rightClick(page, "github");
+      await page.type("#search-input", "GitHub");
+      await click(page, "#bulk-folders");
+      const open = await screen(page);
+      await page.keyboard.press("Escape");
+      const first = { state: await screen(page), search: await searchField(page) };
+      check(
+        open.sheet && !first.state.sheet && first.search.text === "GitHub" && hasSelected(first.state, "github"),
+        "the first Escape closes the sheet and keeps the search and the selection",
+        { open, first }
+      );
+      await page.keyboard.press("Escape");
+      const second = { state: await screen(page), search: await searchField(page) };
+      check(hasLeft(second.state) && second.search.text === "GitHub", "the second Escape leaves selection and keeps the search", second);
+    },
+  },
+  {
+    name: "slash over the folders sheet",
+    run: async ({ page }) => {
+      await rightClick(page, "github");
+      await click(page, "#bulk-folders");
+      await page.keyboard.press("/");
+      const state = await screen(page);
+      const search = await searchField(page);
+      check(state.sheet && !search.focused && search.text === "", "a slash over the folders sheet does not move to the search", { state, search });
+    },
+  },
+  { name: "crowded organization code in Hebrew", lang: "he", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
+  { name: "crowded organization code in English", lang: "en", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
+  {
+    name: "countdown for a screen reader",
+    run: async ({ page, codes }) => {
+      const first = await rings(page);
+      check(first.length === codes.length && first.every(readsItsSeconds), "each countdown ring is named by its seconds left", first);
+      await until(page, (seconds) => document.querySelector("#codes-list [data-secs]").textContent !== seconds, first[0].seconds);
+      const next = await rings(page);
+      check(next.length === codes.length && next.every(readsItsSeconds), "the ring names follow the countdown", next);
+    },
+  },
+  {
+    name: "selected count for a screen reader",
+    run: async ({ page }) => {
+      await rightClick(page, "mail");
+      await phonesLoaded(page);
+      const refreshes = await page.evaluate(() => {
+        window.__countWrites = 0;
+        new MutationObserver((records) => { window.__countWrites += records.length; })
+          .observe(document.getElementById("bulk-count-label"), { childList: true, characterData: true, subtree: true });
+        return window.__calls.filter((c) => c.cmd === "codes_now").length;
+      });
+      await until(page, (n) => window.__calls.filter((c) => c.cmd === "codes_now").length >= n + 2, refreshes);
+      const writes = await page.evaluate(() => window.__countWrites);
+      const state = await screen(page);
+      const count = await page.evaluate(() => tCount("codes.bulk.selected", 1));
+      check(writes === 0 && hasSelected(state, "mail") && state.count === count, "code refreshes do not announce an unchanged selected count again", { writes, count: state.count });
     },
   },
 ];

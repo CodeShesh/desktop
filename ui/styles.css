@@ -717,6 +717,7 @@ body.is-selecting .codes-list { padding-bottom: calc(var(--tabbar) + 88px); }
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+  flex: 0 100 auto;
 }
 .code-org,
 .code-rejected {
@@ -728,8 +729,10 @@ body.is-selecting .codes-list { padding-bottom: calc(var(--tabbar) + 88px); }
   font-weight: 600;
   color: var(--atext);
   white-space: nowrap;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
+.code-sub:has(.code-org):has(.code-rejected) > :is(.code-org, .code-rejected) { max-width: calc(50% - 8px); }
 .code-rejected { color: var(--urgent); }
 .code-org .ic,
 .code-rejected .ic { font-size: 12px; }

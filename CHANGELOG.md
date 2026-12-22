@@ -44,6 +44,8 @@
 - הטקסטים בכל המסכים ובהודעות השגיאה נוסחו מחדש, באותו ניסוח כמו בשאר האפליקציות של קוד שש.
 - אחרי ייבוא שבו חלק מהקודים לא נכנסו בגלל מגבלת התוכנית, ההודעה מציגה את מספר המגבלה רק כשיש כזה. אחרי ייצוא של קוד אחד כתוב "קוד אחד".
 - שמות סוגי הקבצים בחלונות בחירת הקובץ מוצגים בעברית כשהאפליקציה בעברית.
+- מקש Escape סוגר קודם את החלון הפתוח, ורק אחר כך מנקה את החיפוש.
+- מחיקה של כמה קודים מוחקת בדיוק את הקודים שהופיעו בשאלת האישור.
 ### en
 - On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 - When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
@@ -53,6 +55,8 @@
 - The texts on every screen and in the error messages were rewritten, with the same wording as the other Code Shesh apps.
 - After an import that leaves some codes out because of the plan limit, the message shows the limit number only when there is one. After an export of one code it reads "1 code".
 - The file type names in the file windows are shown in Hebrew when the app is in Hebrew.
+- Escape closes the open window first, and clears the search only after that.
+- Deleting several codes removes exactly the codes that the confirmation asked about.
 
 ## [0.3.0] - 2026-12-20
 ### he
