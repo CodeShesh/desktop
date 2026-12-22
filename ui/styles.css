@@ -958,7 +958,7 @@ body.has-bottom-nav .fab { bottom: calc(var(--tabbar) + 17px); }
   content: "";
   position: absolute;
   top: 0;
-  inset-inline: 16px 0;
+  inset-inline: var(--row-inset, 16px) 0;
   height: 1px;
   background: var(--line);
 }
@@ -989,8 +989,8 @@ body[dir="rtl"] .back-ic { transform: scaleX(-1); }
 .row-tile.big { width: 40px; height: 40px; border-radius: 11px; font-size: 20px; }
 .row.danger .row-tile { background: var(--usoft); color: var(--urgent); }
 .row.has-tile { min-height: 54px; }
-.row.has-tile::before { inset-inline-start: 60px; }
-.row.has-big-tile::before { inset-inline-start: 70px; }
+.row.has-tile { --row-inset: 60px; }
+.row.has-big-tile { --row-inset: 70px; }
 .row-badge {
   padding: 2px 8px;
   border-radius: 999px;
