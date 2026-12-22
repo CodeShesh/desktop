@@ -1103,6 +1103,7 @@ body[dir="rtl"] .row-text > [dir="ltr"] { text-align: right; }
 .row-tile.round { border-radius: 50%; font-size: 17px; font-weight: 700; }
 .row-glyph { font-size: 17px; color: var(--ink3); }
 .account-email {
+  font-size: 16px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
