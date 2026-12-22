@@ -478,26 +478,52 @@ async function foundUpdates(page) {
     window.__answers.check_for_update = null;
   }, Object.assign({}, UPDATE, { version }));
 
-  await press(page, "#settings-back");
-  await openTopic(page, "display");
-  await checkInBackground("0.4.1");
-  const automatic = {
-    state: await where(page),
-    panel: await shown(page, "#update-available-panel"),
-    banner: await shown(page, "#update-banner"),
-    title: await textOf(page, "#update-available-title"),
+  const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.getAttribute("data-topic"));
+  const foundInBackground = async (version) => {
+    const before = { state: await where(page), focus: await focused() };
+    await checkInBackground(version);
+    return {
+      before,
+      state: await where(page),
+      focus: await focused(),
+      panelTitle: await textOf(page, "#update-available-title"),
+      banner: await shown(page, "#update-banner"),
+      bannerText: await textOf(page, "#update-banner-text"),
+    };
   };
+  const unmoved = (found) =>
+    JSON.stringify(found.state) === JSON.stringify(found.before.state) && !!found.focus && found.focus === found.before.focus;
+
+  await page.focus("#update-check-btn");
+  const onUpdates = await foundInBackground("0.4.1");
   check(
-    onPage(automatic.state, "updates") && automatic.panel && !automatic.banner && automatic.title.includes("0.4.1"),
-    "an update found in the background opens the Updates page from another topic",
-    automatic
+    onPage(onUpdates.state, "updates") && unmoved(onUpdates) && onUpdates.panelTitle.includes("0.4.1") && !onUpdates.banner,
+    "an update found in the background shows in place on the Updates page and leaves the focus",
+    onUpdates
+  );
+
+  await press(page, "#settings-back");
+  const onRoot = await foundInBackground("0.4.2");
+  check(
+    onPage(onRoot.state, "root") && unmoved(onRoot) && onRoot.banner && onRoot.bannerText.includes("0.4.2") && onRoot.panelTitle.includes("0.4.1"),
+    "an update found in the background leaves the root and the focus in place and uses the banner",
+    onRoot
+  );
+
+  await openTopic(page, "display");
+  await page.focus("#theme-select");
+  const onTopic = await foundInBackground("0.4.3");
+  check(
+    onPage(onTopic.state, "display") && unmoved(onTopic) && onTopic.banner && onTopic.bannerText.includes("0.4.3") && onTopic.panelTitle.includes("0.4.1"),
+    "an update found in the background leaves another topic page and the focus in place and uses the banner",
+    onTopic
   );
 
   await press(page, "#settings-back");
   await openTopic(page, "security");
   await press(page, "#change-pw-open");
   await page.type("#cp-current", randomPassword());
-  await checkInBackground("0.4.2");
+  await checkInBackground("0.4.4");
   const typing = {
     state: await where(page),
     banner: await shown(page, "#update-banner"),
@@ -505,7 +531,7 @@ async function foundUpdates(page) {
     typedKept: await page.evaluate(() => document.getElementById("cp-current").value.length > 0),
   };
   check(
-    onPage(typing.state, "password") && typing.banner && typing.bannerText.includes("0.4.2") && typing.typedKept,
+    onPage(typing.state, "password") && typing.banner && typing.bannerText.includes("0.4.4") && typing.typedKept,
     "an update found in the background leaves the password page in place and uses the banner",
     typing
   );
@@ -571,6 +597,7 @@ async function updateNotes(page) {
   const bannerOpen = () => page.evaluate(() => document.getElementById("update-banner-notes-toggle").getAttribute("aria-expanded") === "true");
 
   await pressTab(page, "settings");
+  await openTopic(page, "updates");
   await page.evaluate((info) => window.__csInternals.notifyUpdateAvailable(info), UPDATE);
   await press(page, "#update-notes-toggle");
   const opened = await panelOpen();
@@ -906,6 +933,7 @@ async function settingsTab(page) {
 async function foundUpdateStays(page) {
   await page.waitForFunction(() => window.__calls.some((c) => c.cmd === "check_for_update") && !updateBusy);
   await pressTab(page, "settings");
+  await openTopic(page, "updates");
   await page.evaluate((info) => window.__csInternals.notifyUpdateAvailable(info), UPDATE);
   const found = { state: await where(page), panel: await shown(page, "#update-available-panel") };
   check(onPage(found.state, "updates") && found.panel, "a found update is shown on the Updates page", found);

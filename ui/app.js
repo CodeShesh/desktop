@@ -4136,7 +4136,7 @@ async function refreshServerConfig() {
 
 function notifyUpdateAvailable(info) {
   if (!info || !info.version) return;
-  if (currentScreen === "settings" && settingsPage !== "password") {
+  if (currentScreen === "settings" && settingsPage === "updates") {
     showUpdateAvailable(info);
     return;
   }
