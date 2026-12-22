@@ -46,6 +46,8 @@
 - שמות סוגי הקבצים בחלונות בחירת הקובץ מוצגים בעברית כשהאפליקציה בעברית.
 - מקש Escape סוגר קודם את החלון הפתוח, ורק אחר כך מנקה את החיפוש.
 - מחיקה של כמה קודים מוחקת בדיוק את הקודים שהופיעו בשאלת האישור.
+- לפני מחיקה של קוד, שאלת האישור מזכירה שהשירות ימשיך לבקש קוד אימות בכניסה, ואומרת מה אפשר לשחזר אחרי המחיקה.
+- במסך הקודים בלי חשבון, ההתחברות לחשבון היא עכשיו כפתור ליד המילה "מקומי".
 ### en
 - On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 - When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
@@ -57,6 +59,8 @@
 - The file type names in the file windows are shown in Hebrew when the app is in Hebrew.
 - Escape closes the open window first, and clears the search only after that.
 - Deleting several codes removes exactly the codes that the confirmation asked about.
+- Before a code is deleted, the confirmation reminds you that the service will still ask for a verification code when you sign in, and says what can be restored.
+- On the codes screen without an account, Connect is now a button next to "Local".
 
 ## [0.3.0] - 2026-12-20
 ### he

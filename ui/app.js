@@ -1640,9 +1640,15 @@ function confirmBulkDelete() {
     toast(tCount("codes.bulk.deleteOrgOnly", sharedCount));
     return;
   }
-  const anySynced = chosen.some((c) => !c.is_shared && c.server_id != null);
+  const syncedCount = chosen.filter((c) => !c.is_shared && c.server_id != null).length;
+  const question =
+    syncedCount === 0
+      ? "codes.bulk.deleteConfirm"
+      : syncedCount === deletable
+        ? "codes.bulk.deleteConfirmSynced"
+        : "codes.bulk.deleteConfirmMixed";
   const message =
-    tCount(anySynced ? "codes.bulk.deleteConfirmSynced" : "codes.bulk.deleteConfirm", deletable) +
+    tCount(question, deletable) +
     (sharedCount > 0 ? " " + tCount("codes.bulk.deleteOrgKept", sharedCount) : "");
   const ids = chosen.map((c) => c.id);
   openConfirm(message, async () => {

@@ -4,6 +4,7 @@ const crypto = require("crypto");
 
 const { puppeteer, serveUi, findChrome } = require("./ui-harness");
 const catalog = require("../ui/i18n/en.json");
+const CATALOGS = { en: catalog, he: require("../ui/i18n/he.json") };
 
 const WAIT_MS = 4000;
 const PAST_HOLD_TIMER_MS = 400;
@@ -13,6 +14,31 @@ const ALL_ACTIONS = ["bulk-copy", "bulk-edit", "bulk-folders", "bulk-phones", "b
 const ACTION_LABELS = [catalog.menu.copyCode, catalog.menu.edit, catalog.codes.bulk.folders, catalog.codes.bulk.phones, catalog.codes.bulk.delete];
 const MANY_ACTIONS = ["bulk-folders", "bulk-phones", "bulk-delete"];
 const SUBPIXEL = 0.5;
+const SMALLEST_WINDOW = { width: 420, height: 640, deviceScaleFactor: 1 };
+const LIST_SCROLL_PX = 24;
+const WITHOUT_ACCOUNT = { link_status: { linked: false } };
+const DELETE_QUESTIONS = [
+  { what: "one code on this computer only", codes: ["notes"], question: () => t("credential.deleteConfirm", { label: "Paper Notes" }) },
+  { what: "one synced code", codes: ["mail"], question: () => t("credential.deleteConfirmSynced", { label: "Northwind Mail" }) },
+  { what: "several codes on this computer only", codes: ["notes", "lamp"], question: () => tCount("codes.bulk.deleteConfirm", 2) },
+  { what: "several synced codes", codes: ["github", "mail"], question: () => tCount("codes.bulk.deleteConfirmSynced", 2) },
+  { what: "synced codes with one on this computer only", codes: ["notes", "github", "mail"], question: () => tCount("codes.bulk.deleteConfirmMixed", 3) },
+  {
+    what: "one code on this computer only with an organization code",
+    codes: ["notes", "cloud"],
+    question: () => tCount("codes.bulk.deleteConfirm", 1) + " " + tCount("codes.bulk.deleteOrgKept", 1),
+  },
+  {
+    what: "one synced code with organization codes",
+    codes: ["mail", "cloud", "wiki"],
+    question: () => tCount("codes.bulk.deleteConfirmSynced", 1) + " " + tCount("codes.bulk.deleteOrgKept", 2),
+  },
+  {
+    what: "a synced code and one on this computer only with an organization code",
+    codes: ["lamp", "mail", "cloud"],
+    question: () => tCount("codes.bulk.deleteConfirmMixed", 2) + " " + tCount("codes.bulk.deleteOrgKept", 1),
+  },
+];
 const CROWDED_CODE = {
   account: "dana.operations.and.infrastructure@accounts.example.com",
   shared_by: "Northwind International Trading Partners",
@@ -151,6 +177,22 @@ async function centerOf(page, selector) {
   return point.jsonValue();
 }
 
+function topOf(page, id) {
+  return page.$eval(row(id), (el) => el.getBoundingClientRect().top);
+}
+
+async function rightClickWhereItIs(page, id) {
+  const { x, y } = await page.$eval(row(id), (el) => {
+    const box = el.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  });
+  await page.mouse.click(x, y, { button: "right" });
+}
+
+function stayed(before, after) {
+  return Math.abs(after - before) <= SUBPIXEL;
+}
+
 async function click(page, selector, options) {
   const { x, y } = await centerOf(page, selector);
   await page.mouse.click(x, y, options);
@@ -228,8 +270,12 @@ function hasSelected(state, ...ids) {
   return state.selecting && state.bar && same(state.ids, ids) && same(state.rows, ids);
 }
 
+function hasStoppedSelecting(state) {
+  return !state.selecting && !state.bar && state.ids.length === 0 && state.rows.length === 0 && state.addButton;
+}
+
 function hasLeft(state) {
-  return !state.selecting && !state.bar && state.ids.length === 0 && state.rows.length === 0 && state.tabBar && state.addButton;
+  return hasStoppedSelecting(state) && state.tabBar;
 }
 
 function offers(state, actions) {
@@ -304,7 +350,11 @@ async function crowdedRow({ page }) {
       box.left < value.right - slack && box.right > value.left + slack &&
       box.top < value.bottom - slack && box.bottom > value.top + slack);
     const widthOf = (part) => Math.round(sub.querySelector(part).getBoundingClientRect().width);
+    const markerText = sub.querySelector(".code-rejected span");
     return {
+      marker: markerText.textContent,
+      markerInCatalog: t("credential.rejectedBadge"),
+      markerCut: markerText.scrollWidth > markerText.clientWidth,
       lang: document.documentElement.lang,
       info: [info.left, info.right].map(Math.round),
       value: [value.left, value.right].map(Math.round),
@@ -316,6 +366,60 @@ async function crowdedRow({ page }) {
   const tagsShow = hasSelected(state, "wiki") && layout.widths.org > 0 && layout.widths.rejected > 0;
   check(tagsShow && layout.outside.length === 0, `both tags and the account stay inside the text column (${layout.lang})`, layout);
   check(tagsShow && layout.overDigits.length === 0, `no tag covers the digits (${layout.lang})`, layout);
+  check(
+    layout.marker !== "" && layout.marker === layout.markerInCatalog && !layout.markerCut,
+    `the sync error marker reads whole beside the organization tag (${layout.lang})`,
+    layout
+  );
+}
+
+function sentencesOf(text) {
+  return text.split(/(?<=[.?])\s+/);
+}
+
+function allEqual(values) {
+  return values.every((value) => value !== "" && value === values[0]);
+}
+
+function checkDeleteQuestionTexts() {
+  for (const [lang, { credential, codes }] of Object.entries(CATALOGS)) {
+    const oneLocal = [credential.deleteConfirm, codes.bulk.deleteConfirmOne].map(sentencesOf);
+    const oneSynced = [credential.deleteConfirmSynced, codes.bulk.deleteConfirmSyncedOne].map(sentencesOf);
+    const severalLocal = sentencesOf(codes.bulk.deleteConfirm);
+    const severalSynced = sentencesOf(codes.bulk.deleteConfirmSynced);
+    const severalMixed = sentencesOf(codes.bulk.deleteConfirmMixed);
+    const second = (parts) => parts[1];
+    const last = (parts) => parts[parts.length - 1];
+    const every = [...oneLocal, ...oneSynced, severalLocal, severalSynced, severalMixed];
+    const shape = every.map((parts) => parts.length);
+    check(shape.join() === "3,3,3,3,3,3,4", `${lang}: each delete question is a question, the warning and what can be restored`, shape);
+    check(every.every((parts) => parts[0].endsWith("?")), `${lang}: each delete question opens with the question`, shape);
+    check(
+      allEqual([...oneLocal, ...oneSynced].map(second)),
+      `${lang}: the four questions about one code carry the same warning that the service still asks for a code`,
+      [...oneLocal, ...oneSynced].map(second)
+    );
+    check(
+      allEqual([severalLocal, severalSynced, severalMixed].map(second)),
+      `${lang}: the three questions about several codes carry the same warning`,
+      [severalLocal, severalSynced, severalMixed].map(second)
+    );
+    check(
+      allEqual([severalSynced, severalMixed].map((parts) => parts.slice(0, 3).join(" "))) && !codes.bulk.deleteConfirmMixedOne,
+      `${lang}: the question about synced and other codes together is the synced one plus one sentence, and has no form for one code`,
+      severalMixed
+    );
+    check(
+      allEqual([...oneLocal, severalLocal].map(last)),
+      `${lang}: the questions about codes on this computer only end with the same sentence`,
+      [...oneLocal, severalLocal].map(last)
+    );
+    check(
+      allEqual(oneSynced.map(last)) && last(oneSynced[0]) !== last(oneLocal[0]),
+      `${lang}: the two questions about one synced code end with the same sentence about the trash`,
+      oneSynced.map(last)
+    );
+  }
 }
 
 const pageErrors = [];
@@ -716,6 +820,38 @@ const scenarios = [
     },
   },
   {
+    name: "delete questions",
+    run: async ({ page }) => {
+      for (const { what, codes, question } of DELETE_QUESTIONS) {
+        for (const id of codes) await rightClick(page, id);
+        await page.keyboard.press("Delete");
+        const asked = await screen(page);
+        const expected = await page.evaluate(question);
+        check(
+          hasSelected(asked, ...codes) && asked.confirm && expected !== "" && asked.confirmText === expected,
+          `Delete on ${what} asks its own question`,
+          { asked, expected }
+        );
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+        const left = await screen(page);
+        if (!hasLeft(left)) throw new Error(`selection did not end after ${what}`);
+      }
+
+      await rightClick(page, "cloud");
+      await rightClick(page, "wiki");
+      await page.keyboard.press("Delete");
+      const told = await showsToast(page, "codes.bulk.deleteOrgOnly", 2);
+      const state = await screen(page);
+      const calls = [...(await callsOf(page, "credential_delete")), ...(await callsOf(page, "credentials_bulk_delete"))];
+      check(
+        told && !state.confirm && hasSelected(state, "cloud", "wiki") && calls.length === 0,
+        "Delete on organization codes alone explains and asks nothing",
+        { told, state, calls }
+      );
+    },
+  },
+  {
     name: "delete of an organization code",
     run: async ({ page }) => {
       await rightClick(page, "cloud");
@@ -940,6 +1076,83 @@ const scenarios = [
       );
     },
   },
+  {
+    name: "rows keep their place without an account",
+    answers: WITHOUT_ACCOUNT,
+    run: async ({ page }) => {
+      const start = await topOf(page, "mail");
+      await rightClickWhereItIs(page, "mail");
+      const byPointer = await screen(page);
+      const underPointer = await topOf(page, "mail");
+      check(
+        hasSelected(byPointer, "mail") && stayed(start, underPointer),
+        "a right click starts selecting without moving the row under the pointer",
+        { start, underPointer, byPointer }
+      );
+
+      await page.click("#select-done");
+      const done = await screen(page);
+      const afterDone = await topOf(page, "mail");
+      check(hasStoppedSelecting(done) && stayed(start, afterDone), "Done returns the header without moving the rows", { start, afterDone, done });
+
+      await page.focus(row("github"));
+      const focused = await topOf(page, "github");
+      await page.keyboard.press("ContextMenu");
+      const byKey = await screen(page);
+      const afterKey = await topOf(page, "github");
+      check(
+        hasSelected(byKey, "github") && stayed(focused, afterKey),
+        "the context-menu key starts selecting without moving the rows",
+        { focused, afterKey, byKey }
+      );
+      await page.keyboard.press("Escape");
+
+      await page.setViewport(SMALLEST_WINDOW);
+      const scrolledBy = await page.$eval(row("lamp"), (el, distance) => {
+        let list = el.parentElement;
+        while (list && list.scrollHeight <= list.clientHeight) list = list.parentElement;
+        if (!list) return 0;
+        list.scrollTop = distance;
+        return list.scrollTop;
+      }, LIST_SCROLL_PX);
+      const scrolled = await topOf(page, "lamp");
+      await rightClickWhereItIs(page, "lamp");
+      const inScrolled = await screen(page);
+      const afterScrolled = await topOf(page, "lamp");
+      check(
+        scrolledBy === LIST_SCROLL_PX && hasSelected(inScrolled, "lamp") && stayed(scrolled, afterScrolled),
+        "in a scrolled list a right click starts selecting without moving the row under the pointer",
+        { scrolledBy, scrolled, afterScrolled, inScrolled }
+      );
+    },
+  },
+  {
+    name: "codes header without an account while selecting",
+    answers: WITHOUT_ACCOUNT,
+    run: async ({ page }) => {
+      await rightClick(page, "mail");
+      const hidden = await settles(page, () => !document.getElementById("header-connect").checkVisibility({ visibilityProperty: true }));
+      const stops = [];
+      for (let i = 0; i < MAX_TAB_STOPS; i++) {
+        await page.keyboard.press("Tab");
+        stops.push(await page.evaluate(() => {
+          const el = document.activeElement;
+          return { header: !!el.closest(".topbar"), bar: !!el.closest("#bulk-bar"), what: el.id || el.className };
+        }));
+      }
+      check(
+        hidden && stops.some((s) => s.bar) && stops.every((s) => !s.header),
+        "while selecting, the codes header is hidden and Tab never lands in it",
+        { hidden, stops: stops.map((s) => s.what) }
+      );
+
+      await page.keyboard.press("Escape");
+      const left = await screen(page);
+      await click(page, "#header-connect");
+      const opened = await settles(page, () => window.currentScreen === "connect");
+      check(hasStoppedSelecting(left) && opened, "after selecting ends, the connect button opens the connect screen", { left, opened });
+    },
+  },
   { name: "crowded organization code in Hebrew", lang: "he", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
   { name: "crowded organization code in English", lang: "en", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
   {
@@ -992,6 +1205,8 @@ async function run() {
       }
     }
     check(pageErrors.length === 0, "no script error on the page", pageErrors);
+    console.log("delete question texts");
+    checkDeleteQuestionTexts();
   } finally {
     if (browser) await browser.close();
     server.close();

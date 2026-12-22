@@ -22,6 +22,7 @@ const TOKENS = {
     line: "rgba(255, 255, 255, 0.12)",
     sheet: "rgb(27, 29, 35)",
     sheetGroup: "rgb(40, 43, 51)",
+    accent: "rgb(47, 107, 255)",
   },
   light: {
     page: "rgb(242, 242, 246)",
@@ -30,10 +31,14 @@ const TOKENS = {
     line: "rgba(12, 18, 34, 0.1)",
     sheet: "rgb(242, 242, 246)",
     sheetGroup: "rgb(255, 255, 255)",
+    accent: "rgb(37, 99, 235)",
   },
 };
 
 const UNLOCK_LABEL = { he: "כניסה", en: "Unlock" };
+const WIDTH_TOO_NARROW_FOR_ONE_STATUS_LINE = 340;
+const SMALLEST_WINDOW = { width: 420, height: 640 };
+const MAX_TAB_STOPS = 30;
 
 const LOCAL = { folder_ids: [], collection_ids: [], is_shared: false, logo: "generic", period: 30, digits: 6, algorithm: "SHA1" };
 const CREDENTIALS = [
@@ -44,6 +49,23 @@ const CREDENTIALS = [
   { ...LOCAL, id: "c5", server_id: "s5", label: "Dropbox", account: "dana@example.com", logo: "dropbox" },
   { ...LOCAL, id: "c6", server_id: "s6", label: "Atlas Cloud", account: "ops-team", is_shared: true, shared_by: "Acme", collection_ids: ["k1"] },
 ];
+const LIST_DATA = {
+  credentials: CREDENTIALS,
+  folders: [{ id: "f1", name: "Work" }],
+  collections: [{ id: "k1", name: "Marketing" }],
+  organization_name: "Acme",
+};
+const WITHOUT_ACCOUNT = { link_status: { linked: false } };
+const SYNCED_LOCAL_AND_ORGANIZATION_CODES = {
+  list_data: {
+    ...LIST_DATA,
+    credentials: CREDENTIALS.map((c) => ({
+      ...c,
+      ...(c.id === "c2" && { server_id: null }),
+      ...(c.id === "c5" && { is_shared: true, shared_by: "Acme", collection_ids: ["k1"] }),
+    })),
+  },
+};
 const DEMO_CODES = ["811943", "834882", "281069", "223321", "833221", "927719"];
 const DEMO_NEXT_CODES = ["267394", "777836", "993679", "745588", "992624", "939760"];
 
@@ -57,7 +79,7 @@ function codesNow(secondsRemaining) {
   }));
 }
 
-function answersFor(vault) {
+function answersFor(vault, changed) {
   const lastSeen = new Date((CLOCK_START_SECONDS - 60) * 1000).toISOString();
   return {
     vault_status: { portable: false, data_dir: "C:\\demo", ...vault },
@@ -65,12 +87,7 @@ function answersFor(vault) {
     policy_status: { locked: false, managed: false, update_required: false, codes_locked: false },
     autolock_get: { minutes: 5 },
     codes_now: codesNow(21),
-    list_data: {
-      credentials: CREDENTIALS,
-      folders: [{ id: "f1", name: "Work" }],
-      collections: [{ id: "k1", name: "Marketing" }],
-      organization_name: "Acme",
-    },
+    list_data: LIST_DATA,
     link_status: {
       linked: true,
       email: "dana@example.com",
@@ -93,6 +110,7 @@ function answersFor(vault) {
       { id: "d1", name: "DANA-LAPTOP", app_version: "0.3.1", last_seen_at: lastSeen, is_this_device: true },
       { id: "d2", name: "Office desktop", app_version: "0.3.0", last_seen_at: lastSeen, is_this_device: false },
     ],
+    ...changed,
   };
 }
 
@@ -114,6 +132,14 @@ const SCREENS = [
     surfaces: { ".code-card": "surface" },
     drawnLine: TAB_BAR_LINE,
     verify: verifyCodes,
+  },
+  {
+    name: "codes without an account",
+    answers: WITHOUT_ACCOUNT,
+    ready: "#header-connect",
+    surfaces: { ".code-card": "surface" },
+    drawnLine: TAB_BAR_LINE,
+    verify: verifyConnectButton,
   },
   {
     name: "selection",
@@ -177,6 +203,20 @@ const SCREENS = [
     drawnLine: TAB_BAR_LINE,
   },
   {
+    name: "longest delete question",
+    answers: SYNCED_LOCAL_AND_ORGANIZATION_CODES,
+    viewport: SMALLEST_WINDOW,
+    open: () => {
+      window.__csInternals.enterSelectMode("c2");
+      ["c4", "c5", "c6"].forEach((id) => window.__csInternals.toggleSelection(id));
+      confirmBulkDelete();
+    },
+    ready: "#confirm-yes",
+    surfaces: { "#confirm-modal .dialog": "sheet" },
+    drawnLine: SELECTION_BAR_LINE,
+    verify: verifyDeleteQuestion,
+  },
+  {
     name: "quick search",
     file: "palette.html",
     viewport: { width: 500, height: 372 },
@@ -235,7 +275,7 @@ async function openScreen(page, port, screen, combo) {
     },
     combo.lang,
     combo.theme,
-    answersFor(screen.vault || { exists: true, unlocked: true }),
+    answersFor(screen.vault || { exists: true, unlocked: true }, screen.answers),
     CLOCK_START_SECONDS
   );
   const response = await page.goto(`http://127.0.0.1:${port}/${screen.file || "index.html"}`, { waitUntil: "load" });
@@ -422,6 +462,125 @@ async function verifyCodes(page, context) {
     ringsShow(after, remainingAt(later)) && ringsRedrawn(before, after),
     `${label}: the rings follow the clock`,
     after
+  );
+}
+
+function readConnectButton(page) {
+  return page.evaluate(() => {
+    const button = document.getElementById("header-connect");
+    const status = button.previousElementSibling;
+    const style = getComputedStyle(button);
+    const edges = (el) => {
+      const { left, right, top, bottom, height } = el.getBoundingClientRect();
+      return { left, right, top, bottom, height };
+    };
+    return {
+      button: edges(button),
+      status: edges(status),
+      statusText: status.textContent,
+      label: button.textContent,
+      catalogLabel: t("sync.connect"),
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      padding: [style.paddingInlineStart, style.paddingInlineEnd],
+      background: style.backgroundColor,
+    };
+  });
+}
+
+function readFocusRing(page) {
+  return page.evaluate(() => {
+    const button = document.getElementById("header-connect");
+    const style = getComputedStyle(button);
+    const reach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    const box = button.getBoundingClientRect();
+    const ring = { left: box.left - reach, right: box.right + reach, top: box.top - reach, bottom: box.bottom + reach };
+    const cutBy = [];
+    for (let el = button.parentElement; el; el = el.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(el);
+      const area = el.getBoundingClientRect();
+      const holds = ring.left >= area.left && ring.right <= area.right && ring.top >= area.top && ring.bottom <= area.bottom;
+      if ((overflowX !== "visible" || overflowY !== "visible") && !holds) cutBy.push(el.id || el.className || el.tagName);
+    }
+    return {
+      focused: document.activeElement === button && button.matches(":focus-visible"),
+      outline: `${style.outlineWidth} ${style.outlineStyle}`,
+      reach,
+      cutBy,
+    };
+  });
+}
+
+async function verifyConnectButton(page, context) {
+  const { label, lang, theme } = context;
+  const one = await readConnectButton(page);
+  check(
+    one.button.height === 32 && one.fontSize === "14px" && one.fontWeight === "600" && one.padding.join() === "16px,16px",
+    `${label}: the connect button is 32px high with a 14px semibold label and 16px at each side`,
+    one
+  );
+  check(one.background === TOKENS[theme].accent, `${label}: the connect button is filled with the accent colour`, one.background);
+  check(one.label !== "" && one.label === one.catalogLabel, `${label}: the connect button carries its catalog text`, one);
+  const sameLine = one.button.top < one.status.bottom && one.button.bottom > one.status.top;
+  const afterStatus = lang === "he" ? one.button.right <= one.status.left : one.button.left >= one.status.right;
+  check(one.statusText !== "" && sameLine && afterStatus, `${label}: the connect button sits on the status line, after the status`, one);
+
+  let reached = false;
+  for (let i = 0; i < MAX_TAB_STOPS && !reached; i++) {
+    await page.keyboard.press("Tab");
+    reached = await page.evaluate(() => document.activeElement.id === "header-connect");
+  }
+  const ring = await readFocusRing(page);
+  check(
+    reached && ring.focused && ring.outline === "2px solid" && ring.reach > 0 && ring.cutBy.length === 0,
+    `${label}: the keyboard reaches the connect button and its focus ring shows whole`,
+    ring
+  );
+
+  await page.setViewport({ width: WIDTH_TOO_NARROW_FOR_ONE_STATUS_LINE, height: 680 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const narrow = await readConnectButton(page);
+  const line = await page.evaluate(() => {
+    const { left, right } = document.getElementById("sync-local").getBoundingClientRect();
+    return { left, right };
+  });
+  check(
+    narrow.button.top >= narrow.status.bottom && narrow.button.height === 32 &&
+      narrow.button.left >= line.left && narrow.button.right <= line.right,
+    `${label}: without room on the status line the connect button moves to its own line under the status`,
+    { narrow, line }
+  );
+}
+
+async function verifyDeleteQuestion(page, { label }) {
+  const fit = await page.evaluate(() => {
+    const within = (el) => {
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    };
+    const reachable = (el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    };
+    const dialog = document.querySelector("#confirm-modal .dialog");
+    const message = document.getElementById("confirm-text");
+    const cancel = document.getElementById("confirm-no");
+    const confirm = document.getElementById("confirm-yes");
+    return {
+      text: message.textContent,
+      longest: tCount("codes.bulk.deleteConfirmMixed", 2) + " " + tCount("codes.bulk.deleteOrgKept", 2),
+      window: [innerWidth, innerHeight],
+      dialog: within(dialog),
+      buttons: [cancel, confirm].every((b) => within(b) && reachable(b)),
+      cut: [dialog, message].filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).length,
+      messageAboveButtons: message.getBoundingClientRect().bottom <= cancel.getBoundingClientRect().top,
+    };
+  });
+  check(fit.text === fit.longest, `${label}: the question is the longest one the app asks`, fit);
+  check(
+    fit.dialog && fit.buttons && fit.cut === 0 && fit.messageAboveButtons,
+    `${label}: the whole question and both buttons fit in the smallest window`,
+    fit
   );
 }
 
