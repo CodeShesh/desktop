@@ -4079,7 +4079,8 @@ function showUpdateAvailable(info) {
 }
 
 function revealUpdatesPage() {
-  if (currentScreen === "settings" && settingsPage !== "updates") openSettingsPage("updates");
+  if (currentScreen !== "settings" || settingsPage === "password") return;
+  if (settingsPage !== "updates") openSettingsPage("updates");
 }
 
 async function updateTelemetry(args) {
