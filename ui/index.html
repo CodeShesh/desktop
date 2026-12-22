@@ -35,12 +35,12 @@
     </div>
 
     <section id="screen-firstrun" class="screen">
-      <div class="auth-container">
-        <div class="pill-toggle lang-toggle" id="firstrun-lang">
+      <div class="auth-top">
+        <div class="seg-toggle lang-toggle" id="firstrun-lang">
           <button type="button" data-lang="he">עברית</button>
           <button type="button" data-lang="en">English</button>
         </div>
-        <div class="pill-toggle theme-toggle" id="firstrun-theme">
+        <div class="seg-toggle theme-toggle" id="firstrun-theme">
           <button type="button" data-theme-set="light" data-i18n-title="firstrun.themeLight" data-i18n-aria-label="firstrun.themeLight">
             <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
           </button>
@@ -48,13 +48,15 @@
             <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
           </button>
         </div>
+      </div>
+      <div class="auth-container">
         <div class="brand">
           <img src="assets/logo.png" alt="" class="brand-logo" width="72" height="72" />
           <h1 data-i18n="app.name">Code Shesh</h1>
         </div>
         <h2 class="auth-title" data-i18n="firstrun.title"></h2>
         <p class="auth-subtitle" data-i18n="firstrun.subtitle"></p>
-        <div class="firstrun-choices">
+        <div class="auth-form">
           <button type="button" class="btn-primary" id="firstrun-account">
             <svg viewBox="0 0 24 24" class="ic"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span data-i18n="firstrun.account"></span>
@@ -64,7 +66,7 @@
             <span data-i18n="firstrun.local"></span>
           </button>
         </div>
-        <p class="firstrun-hint" data-i18n="firstrun.hint"></p>
+        <p class="auth-hint" data-i18n="firstrun.hint"></p>
       </div>
     </section>
 
@@ -76,36 +78,40 @@
         </div>
         <h2 class="auth-title" data-i18n="connect.title"></h2>
 
-        <div id="connect-idle">
+        <div id="connect-idle" class="auth-step">
           <p class="auth-subtitle" data-i18n="connect.subtitle"></p>
-          <button type="button" class="advanced-toggle" id="connect-advanced-toggle">
-            <span data-i18n="connect.advanced"></span>
-            <svg viewBox="0 0 24 24" class="ic chevron"><path d="M6 9l6 6 6-6"/></svg>
-          </button>
-          <div class="advanced-panel hidden" id="connect-advanced-panel">
-            <label class="field-label" data-i18n="connect.serverUrl"></label>
-            <div class="input-group">
-              <input type="text" id="connect-server" spellcheck="false" data-i18n-placeholder="connect.serverPlaceholder" />
+          <div class="auth-form">
+            <button type="button" class="advanced-toggle" id="connect-advanced-toggle">
+              <span data-i18n="connect.advanced"></span>
+              <svg viewBox="0 0 24 24" class="ic chevron"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="field hidden" id="connect-advanced-panel">
+              <label class="field-label" for="connect-server" data-i18n="connect.serverUrl"></label>
+              <div class="input-group">
+                <input type="text" id="connect-server" dir="ltr" spellcheck="false" data-i18n-placeholder="connect.serverPlaceholder" />
+              </div>
             </div>
+            <div class="error-msg hidden" id="connect-error"></div>
+            <button type="button" class="btn-primary" id="connect-start">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span class="btn-label" data-i18n="connect.startBtn"></span>
+            </button>
+            <button type="button" class="btn-ghost" id="connect-back" data-i18n="common.back"></button>
           </div>
-          <div class="error-msg hidden" id="connect-error"></div>
-          <button type="button" class="btn-primary" id="connect-start">
-            <span class="btn-spinner" aria-hidden="true"></span>
-            <span class="btn-label" data-i18n="connect.startBtn"></span>
-          </button>
-          <button type="button" class="btn-ghost" id="connect-back" data-i18n="common.back"></button>
         </div>
 
-        <div id="connect-waiting" class="hidden">
+        <div id="connect-waiting" class="auth-step hidden">
           <div class="connect-spinner"></div>
           <p class="auth-subtitle" data-i18n="connect.waiting"></p>
-          <p class="firstrun-hint" data-i18n="connect.waitingHint"></p>
-          <div class="error-msg hidden" id="connect-waiting-error"></div>
-          <button type="button" class="btn-secondary" id="connect-reopen" data-i18n="connect.reopen"></button>
-          <button type="button" class="btn-ghost" id="connect-cancel">
-            <span class="btn-spinner" aria-hidden="true"></span>
-            <span class="btn-label" data-i18n="common.cancel"></span>
-          </button>
+          <p class="auth-hint" data-i18n="connect.waitingHint"></p>
+          <div class="auth-form">
+            <div class="error-msg hidden" id="connect-waiting-error"></div>
+            <button type="button" class="btn-secondary" id="connect-reopen" data-i18n="connect.reopen"></button>
+            <button type="button" class="btn-ghost" id="connect-cancel">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span class="btn-label" data-i18n="common.cancel"></span>
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -118,7 +124,7 @@
         </div>
         <h2 class="auth-title" data-i18n="create.title"></h2>
         <p class="auth-subtitle" id="create-subtitle" data-i18n="create.subtitle"></p>
-        <form id="create-form" autocomplete="off">
+        <form id="create-form" class="auth-form" autocomplete="off">
           <div class="input-group">
             <input type="password" id="create-pw" data-i18n-placeholder="create.passwordPlaceholder" />
             <button type="button" class="reveal-toggle" id="create-pw-toggle" data-i18n-title="common.showPassword" tabindex="-1">
@@ -135,8 +141,8 @@
           <div class="input-group">
             <input type="password" id="create-pw2" data-i18n-placeholder="create.confirmPlaceholder" />
           </div>
-          <div class="notice-box notice-warning">
-            <svg viewBox="0 0 24 24" class="ic"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+          <div class="note warn">
+            <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
             <span data-i18n="create.warning"></span>
           </div>
           <div class="error-msg hidden" id="create-error"></div>
@@ -149,12 +155,12 @@
     </section>
 
     <section id="screen-unlock" class="screen">
-      <div class="auth-container" id="unlock-container">
-        <div class="pill-toggle lang-toggle" id="unlock-lang">
+      <div class="auth-top">
+        <div class="seg-toggle lang-toggle" id="unlock-lang">
           <button type="button" data-lang="he">עברית</button>
           <button type="button" data-lang="en">English</button>
         </div>
-        <div class="pill-toggle theme-toggle" id="unlock-theme">
+        <div class="seg-toggle theme-toggle" id="unlock-theme">
           <button type="button" data-theme-set="light" data-i18n-title="firstrun.themeLight" data-i18n-aria-label="firstrun.themeLight">
             <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M4.93 19.07l1.41-1.41"/><path d="M17.66 6.34l1.41-1.41"/></svg>
           </button>
@@ -162,13 +168,15 @@
             <svg viewBox="0 0 24 24" class="ic"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
           </button>
         </div>
+      </div>
+      <div class="auth-container" id="unlock-container">
         <div class="brand">
-          <img src="assets/logo.png" alt="" class="brand-logo pulse" width="76" height="76" />
+          <img src="assets/logo.png" alt="" class="brand-logo" width="72" height="72" />
           <h1 data-i18n="app.name">Code Shesh</h1>
         </div>
         <h2 class="auth-title" data-i18n="unlock.title"></h2>
         <p class="auth-subtitle" data-i18n="unlock.subtitle"></p>
-        <form id="unlock-form" autocomplete="off">
+        <form id="unlock-form" class="auth-form" autocomplete="off">
           <div class="input-group">
             <input type="password" id="unlock-pw" data-i18n-placeholder="unlock.passwordPlaceholder" />
             <button type="button" class="reveal-toggle" id="unlock-pw-toggle" data-i18n-title="common.showPassword" tabindex="-1">
@@ -318,14 +326,15 @@
     </section>
 
     <section id="screen-edit" class="screen">
-      <div class="screen-header">
-        <button class="icon-btn" id="edit-back" data-i18n-title="common.back">
+      <div class="navbar">
+        <button type="button" class="nav-back" id="edit-back" data-i18n-title="common.back" data-i18n-aria-label="common.back">
           <svg viewBox="0 0 24 24" class="ic back-ic"><path d="M15 18l-6-6 6-6"/></svg>
         </button>
-        <h2 id="edit-title" data-i18n="credential.addTitle"></h2>
       </div>
-      <form id="edit-form" class="edit-form" autocomplete="off">
-        <div class="info-box hidden" id="edit-shared-notice">
+      <form id="edit-form" class="page-scroll edit-form" autocomplete="off">
+        <h1 class="page-title" id="edit-title" data-i18n="credential.addTitle"></h1>
+
+        <div class="note hidden" id="edit-shared-notice">
           <svg viewBox="0 0 24 24" class="ic" aria-hidden="true">
             <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/>
             <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/>
@@ -334,96 +343,118 @@
           </svg>
           <span id="edit-shared-notice-text"></span>
         </div>
-        <div class="info-box info-box-warn hidden" id="edit-rejected-notice">
+        <div class="note warn hidden" id="edit-rejected-notice">
           <svg viewBox="0 0 24 24" class="ic" aria-hidden="true">
             <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
             <path d="M12 9v4M12 17h.01"/>
           </svg>
           <div>
-            <div data-i18n="credential.rejectedTitle"></div>
+            <div class="note-title" data-i18n="credential.rejectedTitle"></div>
             <ul class="rejected-list" id="edit-rejected-list"></ul>
           </div>
         </div>
 
-        <label class="field-label" data-i18n="credential.label"></label>
-        <div class="input-group">
-          <input type="text" id="f-label" data-i18n-placeholder="credential.labelPlaceholder" />
+        <div class="field">
+          <label class="field-label" for="f-label" data-i18n="credential.label"></label>
+          <div class="input-group">
+            <input type="text" id="f-label" data-i18n-placeholder="credential.labelPlaceholder" />
+          </div>
         </div>
 
-        <label class="field-label" data-i18n="credential.account"></label>
-        <div class="input-group">
-          <input type="text" id="f-account" data-i18n-placeholder="credential.accountPlaceholder" />
+        <div class="field">
+          <label class="field-label" for="f-account" data-i18n="credential.account"></label>
+          <div class="input-group">
+            <input type="text" id="f-account" data-i18n-placeholder="credential.accountPlaceholder" />
+          </div>
         </div>
 
-        <label class="field-label" data-i18n="credential.secret"></label>
-        <p class="field-hint" id="secret-hint" data-i18n="credential.secretHint"></p>
-        <div class="input-group with-btn">
-          <input type="text" id="f-secret" data-i18n-placeholder="credential.secretPlaceholder" spellcheck="false" />
-          <button type="button" class="inline-btn" id="f-paste" data-i18n="credential.paste"></button>
+        <div class="field">
+          <label class="field-label" for="f-secret" data-i18n="credential.secret"></label>
+          <div class="input-group with-btn">
+            <input type="text" id="f-secret" data-i18n-placeholder="credential.secretPlaceholder" spellcheck="false" />
+            <button type="button" class="inline-btn" id="f-paste" data-i18n="credential.paste"></button>
+          </div>
+          <p class="field-hint" id="secret-hint" data-i18n="credential.secretHint"></p>
         </div>
-        <div class="qr-actions">
-          <button type="button" class="qr-btn" id="qr-scan">
-            <span class="btn-spinner" aria-hidden="true"></span>
-            <svg viewBox="0 0 24 24" class="ic"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M3 12h18"/></svg>
-            <span class="qr-btn-label" data-i18n="credential.qrScanScreen"></span>
+
+        <div class="group">
+          <button type="button" class="row has-tile act" id="qr-scan">
+            <span class="row-tile">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <svg viewBox="0 0 24 24" class="ic"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M3 12h18"/></svg>
+            </span>
+            <span class="row-text"><span class="row-label" data-i18n="credential.qrScanScreen"></span></span>
           </button>
-          <button type="button" class="qr-btn" id="qr-pick">
-            <span class="btn-spinner" aria-hidden="true"></span>
-            <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-            <span class="qr-btn-label" data-i18n="credential.qrPickImage"></span>
+          <button type="button" class="row has-tile act" id="qr-pick">
+            <span class="row-tile">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+            </span>
+            <span class="row-text"><span class="row-label" data-i18n="credential.qrPickImage"></span></span>
           </button>
-          <button type="button" class="qr-btn" id="qr-paste">
-            <span class="btn-spinner" aria-hidden="true"></span>
-            <svg viewBox="0 0 24 24" class="ic"><path d="M9 3h6a1 1 0 0 1 1 1v1H8V4a1 1 0 0 1 1-1Z"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>
-            <span class="qr-btn-label" data-i18n="credential.qrPasteImage"></span>
+          <button type="button" class="row has-tile act" id="qr-paste">
+            <span class="row-tile">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <svg viewBox="0 0 24 24" class="ic"><path d="M9 3h6a1 1 0 0 1 1 1v1H8V4a1 1 0 0 1 1-1Z"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>
+            </span>
+            <span class="row-text"><span class="row-label" data-i18n="credential.qrPasteImage"></span></span>
           </button>
         </div>
 
-        <label class="field-label" data-i18n="credential.logo"></label>
-        <div class="logo-picker">
-          <div class="logo-picker-head">
-            <span class="logo-preview" id="logo-preview" aria-hidden="true"></span>
-            <div class="input-group clearable-input">
-              <input type="text" id="logo-search" data-i18n-placeholder="credential.logoSearch" />
-              <button type="button" class="input-clear hidden" id="logo-search-clear" data-i18n-title="common.clear" tabindex="-1">
-                <svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>
-              </button>
+        <div class="field">
+          <label class="field-label" for="logo-search" data-i18n="credential.logo"></label>
+          <div class="logo-picker">
+            <div class="logo-picker-head">
+              <span class="logo-preview" id="logo-preview" aria-hidden="true"></span>
+              <div class="input-group clearable-input">
+                <input type="text" id="logo-search" data-i18n-placeholder="credential.logoSearch" />
+                <button type="button" class="input-clear hidden" id="logo-search-clear" data-i18n-title="common.clear" tabindex="-1">
+                  <svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
             </div>
-          </div>
-          <div class="logo-grid" id="logo-grid"></div>
-          <div class="logo-grid-more hidden" id="logo-grid-more"></div>
-        </div>
-
-        <button type="button" class="advanced-toggle" id="advanced-toggle">
-          <span data-i18n="credential.advanced"></span>
-          <svg viewBox="0 0 24 24" class="ic chevron"><path d="M6 9l6 6 6-6"/></svg>
-        </button>
-        <div class="advanced-panel hidden" id="advanced-panel">
-          <div class="adv-row">
-            <label class="field-label" data-i18n="credential.algorithm"></label>
-            <select id="f-algorithm" class="select">
-              <option value="SHA1">SHA1</option>
-              <option value="SHA256">SHA256</option>
-              <option value="SHA512">SHA512</option>
-            </select>
-          </div>
-          <div class="adv-row">
-            <label class="field-label" data-i18n="credential.digits"></label>
-            <select id="f-digits" class="select">
-              <option value="6">6</option>
-              <option value="7">7</option>
-              <option value="8">8</option>
-            </select>
-          </div>
-          <div class="adv-row">
-            <label class="field-label" data-i18n="credential.period"></label>
-            <input type="number" id="f-period" class="select" min="1" value="30" />
+            <div class="logo-grid" id="logo-grid"></div>
+            <div class="logo-grid-more hidden" id="logo-grid-more"></div>
           </div>
         </div>
 
-        <div class="phone-assoc hidden" id="phone-assoc-section">
+        <div class="field">
+          <button type="button" class="advanced-toggle" id="advanced-toggle">
+            <span data-i18n="credential.advanced"></span>
+            <svg viewBox="0 0 24 24" class="ic chevron"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="group hidden" id="advanced-panel">
+            <label class="row" for="f-algorithm">
+              <span class="row-text"><span class="row-label" data-i18n="credential.algorithm"></span></span>
+              <span class="row-select">
+                <select id="f-algorithm">
+                  <option value="SHA1">SHA1</option>
+                  <option value="SHA256">SHA256</option>
+                  <option value="SHA512">SHA512</option>
+                </select>
+                <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M8 9l4-4 4 4"/><path d="M8 15l4 4 4-4"/></svg>
+              </span>
+            </label>
+            <label class="row" for="f-digits">
+              <span class="row-text"><span class="row-label" data-i18n="credential.digits"></span></span>
+              <span class="row-select">
+                <select id="f-digits">
+                  <option value="6">6</option>
+                  <option value="7">7</option>
+                  <option value="8">8</option>
+                </select>
+                <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M8 9l4-4 4 4"/><path d="M8 15l4 4 4-4"/></svg>
+              </span>
+            </label>
+            <label class="row" for="f-period">
+              <span class="row-text"><span class="row-label" data-i18n="credential.period"></span></span>
+              <input type="number" id="f-period" class="row-input" min="1" value="30" />
+            </label>
+          </div>
+        </div>
+
+        <div class="field phone-assoc hidden" id="phone-assoc-section">
           <label class="field-label" data-i18n="credential.phones"></label>
-          <p class="field-hint" data-i18n="credential.phonesHint"></p>
           <div class="tag-picker" id="phone-picker">
             <div class="tag-chips" id="phone-assoc-list"></div>
             <div class="tag-dropdown hidden" id="phone-assoc-dropdown">
@@ -432,16 +463,19 @@
               <div class="tag-dropdown-list" id="phone-assoc-options"></div>
             </div>
           </div>
+          <p class="field-hint" data-i18n="credential.phonesHint"></p>
         </div>
 
-        <label class="field-label" data-i18n="credential.folders"></label>
-        <div class="tag-picker" id="folder-picker">
-          <div class="tag-chips" id="folder-chips"></div>
-          <div class="tag-dropdown hidden" id="folder-dropdown">
-            <input type="text" id="folder-search" class="tag-dropdown-search"
-                   data-i18n-placeholder="credential.folderSearch" spellcheck="false" />
-            <div class="tag-dropdown-hint" data-i18n="credential.folderCreateHint"></div>
-            <div class="tag-dropdown-list" id="folder-options"></div>
+        <div class="field">
+          <label class="field-label" data-i18n="credential.folders"></label>
+          <div class="tag-picker" id="folder-picker">
+            <div class="tag-chips" id="folder-chips"></div>
+            <div class="tag-dropdown hidden" id="folder-dropdown">
+              <input type="text" id="folder-search" class="tag-dropdown-search"
+                     data-i18n-placeholder="credential.folderSearch" spellcheck="false" />
+              <div class="tag-dropdown-hint" data-i18n="credential.folderCreateHint"></div>
+              <div class="tag-dropdown-list" id="folder-options"></div>
+            </div>
           </div>
         </div>
 
