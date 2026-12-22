@@ -374,7 +374,7 @@ async function crowdedRow({ page }) {
 }
 
 function sentencesOf(text) {
-  return text.split(/(?<=[.?])\s+/);
+  return (text || "").split(/(?<=[.?])\s+/);
 }
 
 function allEqual(values) {
