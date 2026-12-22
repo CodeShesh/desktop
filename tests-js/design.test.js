@@ -443,7 +443,9 @@ async function verifyAddSheet(page, context) {
 
 async function verifyCodes(page, context) {
   const { label, lang, theme } = context;
-  HEADERS_WITH_ACCOUNT.set(`${lang} ${theme}`, await readHeader(page));
+  const header = await readHeader(page);
+  HEADERS_WITH_ACCOUNT.set(`${lang} ${theme}`, header);
+  check(!header.connectShown, `${label}: with an account the header has no connect button`, header.connectShown);
   await checkInlineStart(page, context, "#fab-add", "the add button");
   checkHairline(await readHairline(page, ".code-card", "::after"), context, "code rows", 68);
   await checkDigits(page, context, ".code-card [data-code]", CREDENTIALS.length);
@@ -486,7 +488,8 @@ function readHeader(page) {
         inlineStart(name), name.top, name.bottom,
         inlineStart(status), status.top, status.bottom,
       ],
-      brand: edges(document.querySelector(".topbar-brand")),
+      nameAndStatus: edges(document.querySelector(".topbar-id")),
+      connectShown: document.getElementById("header-connect").checkVisibility(),
       icons: shown(".topbar-actions .icon-btn").map(edges),
       iconDrawings: shown(".topbar-actions .icon-btn .ic").map(edges),
     };
@@ -554,7 +557,7 @@ async function verifyConnectButton(page, context) {
     `${label}: the connect button is centred on the height of the header icons`,
     { button: one.box, icons: header.icons }
   );
-  const air = { toBrand: apart(one.box, header.brand), toIconDrawing: nearest(header.iconDrawings), toIconButton: nearest(header.icons) };
+  const air = { toBrand: apart(one.box, header.nameAndStatus), toIconDrawing: nearest(header.iconDrawings), toIconButton: nearest(header.icons) };
   check(
     !one.insideStatusLine &&
       Math.abs(air.toBrand - air.toIconDrawing) < HALF_A_PIXEL &&
