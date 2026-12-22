@@ -860,7 +860,7 @@ body.is-selecting .codes-list { padding-bottom: calc(var(--tabbar) + 88px); }
 
 .fab {
   position: fixed;
-  left: 16px;
+  inset-inline-start: 16px;
   bottom: 18px;
   display: grid;
   place-items: center;
@@ -1038,10 +1038,8 @@ body[dir="rtl"] .back-ic { transform: scaleX(-1); }
   gap: 8px;
   min-height: 52px;
   padding: 6px 16px 2px;
-  direction: ltr;
   flex: none;
 }
-body[dir="rtl"] .sheet-head > * { direction: rtl; }
 .sheet-head .text-btn { justify-self: start; }
 .sheet-head .text-btn:last-child { justify-self: end; }
 .sheet-title { font-size: 17px; font-weight: 600; text-align: center; }

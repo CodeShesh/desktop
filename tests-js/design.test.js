@@ -167,7 +167,7 @@ const SCREENS = [
     ready: "#choose-scan",
     surfaces: { "#add-choose-modal .sheet": "sheet", "#add-choose-modal .group": "sheetGroup" },
     drawnLine: TAB_BAR_LINE,
-    verify: (page, context) => verifyRowHairline(page, context, "#choose-upload", 70),
+    verify: verifyAddSheet,
   },
   {
     name: "confirmation",
@@ -385,8 +385,23 @@ function remainingAt(clockSeconds) {
   return CREDENTIALS.map(({ period }) => ({ period, seconds: period - (clockSeconds % period) }));
 }
 
+async function checkInlineStart(page, { label, lang }, selector, what) {
+  const side = await page.evaluate((s) => {
+    const box = document.querySelector(s).getBoundingClientRect();
+    return { centre: Math.round(box.left + box.width / 2), middle: window.innerWidth / 2 };
+  }, selector);
+  const atStart = lang === "he" ? side.centre > side.middle : side.centre < side.middle;
+  check(atStart, `${label}: ${what} sits at the edge where reading starts`, side);
+}
+
+async function verifyAddSheet(page, context) {
+  await verifyRowHairline(page, context, "#choose-upload", 70);
+  await checkInlineStart(page, context, "#choose-cancel", "the sheet's Cancel");
+}
+
 async function verifyCodes(page, context) {
   const { label } = context;
+  await checkInlineStart(page, context, "#fab-add", "the add button");
   checkHairline(await readHairline(page, ".code-card", "::after"), context, "code rows", 68);
   await checkDigits(page, context, ".code-card [data-code]", CREDENTIALS.length);
 
