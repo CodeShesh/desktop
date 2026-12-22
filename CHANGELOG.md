@@ -39,28 +39,32 @@
 - ב-Windows 11 האייקון של Code Shesh מופיע בשורת המשימות ליד השעון, ולא מוסתר מתחת לחץ. אם בחרתם בעצמכם להסתיר אותו, הבחירה שלכם נשמרת.
 - כשמחברים את האפליקציה לחשבון, מחשב עם Windows 11 מופיע עכשיו כ-Windows 11 ולא כ-Windows 10.
 - מראה חדש לכל המסכים וגם לחלון החיפוש המהיר: רקע אפור, משטחים מעוגלים בלי מסגרות, וטבעת שמראה כמה שניות נשארו לכל קוד.
-- ההגדרות מסודרות לפי נושאים: נתונים, אבטחה, תצוגה, כללי, עדכונים ואודות. נעילת הכספת וניתוק החשבון נמצאים בתחתית המסך.
-- לחיצה ימנית על קוד בוחרת אותו ומציגה בתחתית סרגל פעולות: העתקת קוד, עריכה, תיקיות, טלפונים ומחיקה. כשנבחרו כמה קודים מוצגות רק הפעולות שמתאימות לכמה קודים.
+- ההגדרות מסודרות לפי נושאים: נתונים, אבטחה, תצוגה, כללי, עדכונים ואודות. נעילת הכספת נמצאת בראש המסך, מתחת לחשבון, וניתוק החשבון בתחתיתו.
+- סרגל תחתון חדש עם קודים, חשבון והגדרות, שמוצג גם בלי חשבון. הטלפונים עברו לתוך ההגדרות, מתחת לשורת החשבון.
+- הסמלים בכותרת של מסך הקודים הוסרו, ואיתם מצב העריכה. כדי לערוך או למחוק קוד בוחרים אותו.
+- לחיצה ימנית על קוד בוחרת אותו ומציגה בתחתית סרגל פעולות: העתקת קוד, עריכה, תיקיות, טלפונים ומחיקה. כשנבחרו כמה קודים מוצגות רק הפעולות שמתאימות לכמה קודים. מהמקלדת בוחרים במקש התפריט או ב-Shift+F10.
 - הטקסטים בכל המסכים ובהודעות השגיאה נוסחו מחדש, באותו ניסוח כמו בשאר האפליקציות של קוד שש.
 - אחרי ייבוא שבו חלק מהקודים לא נכנסו בגלל מגבלת התוכנית, ההודעה מציגה את מספר המגבלה רק כשיש כזה. אחרי ייצוא של קוד אחד כתוב "קוד אחד".
 - שמות סוגי הקבצים בחלונות בחירת הקובץ מוצגים בעברית כשהאפליקציה בעברית.
 - מקש Escape סוגר קודם את החלון הפתוח, ורק אחר כך מנקה את החיפוש.
 - מחיקה של כמה קודים מוחקת בדיוק את הקודים שהופיעו בשאלת האישור.
 - לפני מחיקה של קוד, שאלת האישור מזכירה שהשירות ימשיך לבקש קוד אימות בכניסה, ואומרת מה אפשר לשחזר אחרי המחיקה.
-- במסך הקודים בלי חשבון, ההתחברות לחשבון היא עכשיו כפתור בכותרת, ליד הסמלים.
+- במסך הקודים בלי חשבון, ההתחברות לחשבון היא עכשיו כפתור בקצה הכותרת.
 ### en
 - On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 - When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
 - A new look for every screen and for the quick search window: a grey page, rounded surfaces without frames, and a ring that shows how many seconds each code has left.
-- Settings are arranged by topic: Data, Security, Display, General, Updates and About. Lock vault and Disconnect account are at the bottom of the screen.
-- A right click on a code selects it and shows an action bar at the bottom: Copy code, Edit, Folders, Phones and Delete. With several codes selected, only the actions that fit several codes are shown.
+- Settings are arranged by topic: Data, Security, Display, General, Updates and About. Lock vault is at the top of the screen, under the account, and Disconnect account is at the bottom.
+- A new bottom bar with Codes, Account and Settings, shown without an account too. Phones moved into Settings, under the account row.
+- The icons in the header of the codes screen are gone, and edit mode with them. To edit or delete a code, select it.
+- A right click on a code selects it and shows an action bar at the bottom: Copy code, Edit, Folders, Phones and Delete. With several codes selected, only the actions that fit several codes are shown. From the keyboard, press the context menu key or Shift+F10.
 - The texts on every screen and in the error messages were rewritten, with the same wording as the other Code Shesh apps.
 - After an import that leaves some codes out because of the plan limit, the message shows the limit number only when there is one. After an export of one code it reads "1 code".
 - The file type names in the file windows are shown in Hebrew when the app is in Hebrew.
 - Escape closes the open window first, and clears the search only after that.
 - Deleting several codes removes exactly the codes that the confirmation asked about.
 - Before a code is deleted, the confirmation reminds you that the service will still ask for a verification code when you sign in, and says what can be restored.
-- On the codes screen without an account, Connect is now a button in the header, beside the icons.
+- On the codes screen without an account, Connect is now a button at the end of the header.
 
 ## [0.3.0] - 2026-12-20
 ### he

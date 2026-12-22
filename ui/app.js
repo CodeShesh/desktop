@@ -148,7 +148,6 @@ let editingOpened = null;
 let editingShared = false;
 let editFormSession = 0;
 let selectedFolderIds = [];
-let editMode = false;
 let selectMode = false;
 let selectedIds = [];
 let bulkPhones = [];
@@ -222,7 +221,8 @@ function shouldCheckUpdatesNow(o) {
 
 const SCREENS = ["firstrun", "connect", "create", "unlock", "main", "edit", "settings", "phones", "account"];
 
-const TAB_SCREENS = { main: "codes", phones: "phones", account: "account" };
+const TAB_SCREENS = { main: "codes", account: "account", settings: "settings", phones: "settings" };
+const ACCOUNT_ONLY_SCREENS = ["account", "phones"];
 
 function showScreen(name) {
   const leavesSelection = name !== "main" && selectMode;
@@ -245,14 +245,17 @@ function showScreen(name) {
 function renderBottomNav(name) {
   const nav = $("bottom-nav");
   if (!nav) return;
-  const tab = TAB_SCREENS[name];
-  const show = linkState.linked && !!tab && !selectMode;
+  const tab = name === "settings" && settingsPage === "password" ? null : TAB_SCREENS[name];
+  const show = !!tab && !selectMode;
   nav.classList.toggle("hidden", !show);
   document.body.classList.toggle("has-bottom-nav", show);
   document.body.classList.toggle("is-selecting", selectMode);
   if (!show) return;
   nav.querySelectorAll(".nav-item").forEach((item) => {
-    item.classList.toggle("active", item.getAttribute("data-tab") === tab);
+    const current = item.getAttribute("data-tab") === tab;
+    item.classList.toggle("active", current);
+    if (current) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
   });
 }
 
@@ -511,7 +514,6 @@ async function lockNow() {
   } catch (e) {
   }
   stopPolling();
-  editMode = false;
   bulkPhones = [];
   showScreen("unlock");
   $("unlock-pw").value = "";
@@ -955,10 +957,7 @@ function renderCodes() {
   const creds = filteredCreds();
   const searching = $("search-input").value.trim().length > 0;
 
-  $("screen-main").classList.toggle("edit-mode", editMode);
-  $("btn-edit-toggle").classList.toggle("active", editMode);
   $("screen-main").classList.toggle("select-mode", selectMode);
-  $("btn-select-toggle").classList.toggle("active", selectMode);
   renderBulkBar();
   renderOrgCollectionHint();
 
@@ -987,6 +986,7 @@ function renderCodes() {
   searchEmpty.classList.add("hidden");
   folderEmpty.classList.add("hidden");
 
+  const focusedCard = list.contains(document.activeElement) ? document.activeElement.closest(".code-card") : null;
   list.innerHTML = "";
   for (const c of creds) {
     const card = document.createElement("div");
@@ -994,14 +994,12 @@ function renderCodes() {
     card.dataset.id = c.id;
     card.dataset.period = String(c.period || 30);
     card.tabIndex = 0;
+    card.setAttribute("aria-describedby", "select-hint");
 
     const acct = c.account
       ? '<span class="code-account" dir="auto">' + escapeHtml(c.account) + "</span>"
       : "";
     const sub = acct + orgBadgeHtml(c) + rejectedBadgeHtml(c);
-
-    const editTitle = escapeAttr(c.is_shared ? t("credential.sharedEditTitle") : t("common.edit"));
-    const deleteTitle = escapeAttr(t("common.delete"));
 
     if (selectedIds.includes(c.id)) card.classList.add("selected");
     card.setAttribute("aria-selected", selectedIds.includes(c.id) ? "true" : "false");
@@ -1018,40 +1016,17 @@ function renderCodes() {
       '<span class="code-copied">' + escapeHtml(t("codes.copied")) + "</span>" +
       "</div>" +
       '<div class="code-ring" data-ring role="img"><span data-secs></span>' +
-      '<svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></div>' +
-      '<div class="code-actions">' +
-      '<button type="button" class="icon-btn" data-act="edit" title="' + editTitle + '" aria-label="' + editTitle + '">' +
-      '<svg viewBox="0 0 24 24" class="ic"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
-      (c.is_shared
-        ? ""
-        : '<button type="button" class="icon-btn danger" data-act="delete" title="' + deleteTitle + '" aria-label="' + deleteTitle + '">' +
-          '<svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>') +
-      "</div>";
+      '<svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></div>';
 
-    card.addEventListener("click", (e) => {
-      if (selectMode) {
-        toggleSelection(c.id);
-        return;
-      }
-      const actBtn = e.target.closest("[data-act]");
-      if (actBtn) {
-        e.stopPropagation();
-        const act = actBtn.getAttribute("data-act");
-        if (act === "edit") openEdit(c.id);
-        else if (act === "delete") confirmDeleteCredential(c);
-        return;
-      }
-      if (!editMode) copyCode(c.id);
+    card.addEventListener("click", () => {
+      if (selectMode) toggleSelection(c.id);
+      else copyCode(c.id);
     });
     card.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
-      if (selectMode) {
-        e.preventDefault();
-        toggleSelection(c.id);
-      } else if (!editMode) {
-        e.preventDefault();
-        copyCode(c.id);
-      }
+      e.preventDefault();
+      if (selectMode) toggleSelection(c.id);
+      else copyCode(c.id);
     });
     card.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button === 0) armLongPress(c.id);
@@ -1062,25 +1037,20 @@ function renderCodes() {
     card.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       cancelLongPress();
-      const hadFocus = document.activeElement === card;
       if (selectMode) toggleSelection(c.id);
       else enterSelectMode(c.id);
-      if (hadFocus) focusCodeCard(c.id);
     });
 
     list.appendChild(card);
   }
+  const rebuiltCard = focusedCard && codeCard(focusedCard.dataset.id);
+  if (rebuiltCard) rebuiltCard.focus({ preventScroll: true });
   updateCodeCards();
   tickCountdowns();
 }
 
 function codeCard(id) {
   return [...document.querySelectorAll("#codes-list .code-card")].find((card) => card.dataset.id === id) || null;
-}
-
-function focusCodeCard(id) {
-  const card = codeCard(id);
-  if (card) card.focus();
 }
 
 function updateCodeCards() {
@@ -1368,7 +1338,6 @@ function cancelLongPress() {
 }
 
 function enterSelectMode(seedId) {
-  editMode = false;
   selectMode = true;
   selectedIds = seedId ? [seedId] : [];
   loadBulkPhones();
@@ -1379,11 +1348,6 @@ function exitSelectMode() {
   selectMode = false;
   selectedIds = [];
   renderCodes();
-}
-
-function toggleSelectMode() {
-  if (selectMode) exitSelectMode();
-  else enterSelectMode(null);
 }
 
 function toggleSelection(id) {
@@ -1444,12 +1408,13 @@ function renderBulkBar() {
   const chosen = on ? selectedCredentials() : [];
   const n = chosen.length;
   if (n === 0 && bulkSheetOpen()) closeBulkSheet();
+  const countLabel = on ? tCount("codes.bulk.selected", n) : "";
+  if ($("select-status").textContent !== countLabel) $("select-status").textContent = countLabel;
   if (!on) {
     $("select-notes").classList.add("hidden");
     return;
   }
   const only = n === 1 ? chosen[0] : null;
-  const countLabel = tCount("codes.bulk.selected", n);
   if ($("bulk-count-label").textContent !== countLabel) $("bulk-count-label").textContent = countLabel;
   $("bulk-copy").classList.toggle("hidden", !only);
   $("bulk-copy").disabled = !only || !codeMap[only.id];
@@ -3182,6 +3147,15 @@ async function openPhones() {
   await loadPhones();
 }
 
+function closePhoneCodeList() {
+  const phoneId = activePhoneDropdownId;
+  if (phoneId === null) return false;
+  activePhoneDropdownId = null;
+  renderPhones();
+  document.querySelector('[data-toggle-dropdown="' + CSS.escape(phoneId) + '"]').focus();
+  return true;
+}
+
 async function loadPhones() {
   showPhonesState("loading");
   try {
@@ -3772,7 +3746,7 @@ async function confirmDisconnect() {
   if (session !== disconnectSession) return;
   setLoading($("disconnect-confirm"), false);
   $("disconnect-cancel").disabled = false;
-  if (!linkState.linked && TAB_SCREENS[currentScreen] && currentScreen !== "main") showScreen("main");
+  if (!linkState.linked && ACCOUNT_ONLY_SCREENS.includes(currentScreen)) showScreen("main");
   if (failure !== null) {
     showError("disconnect-error", te(String(failure)));
     return;
@@ -3928,19 +3902,30 @@ function openSettingsPage(name) {
   });
   renderSettingsTexts();
   $("settings-scroll").scrollTop = 0;
-  if (from === name || currentScreen !== "settings") return;
-  const returnedFrom = SETTINGS_PAGES[from].parent === name
-    ? document.querySelector(from === "password" ? "#change-pw-open" : '#settings-topics [data-topic="' + from + '"]')
-    : null;
-  if (returnedFrom) returnedFrom.focus();
-  else if (name === "password") $("cp-current").focus();
-  else $("settings-back").focus();
+  if (currentScreen === "settings") renderBottomNav(currentScreen);
+}
+
+function enterSettingsPage(name) {
+  openSettingsPage(name);
+  $(name === "password" ? "cp-current" : "settings-back").focus();
 }
 
 function settingsBack() {
-  const parent = SETTINGS_PAGES[settingsPage].parent;
-  if (parent) openSettingsPage(parent);
-  else showScreen("main");
+  const from = settingsPage;
+  const parent = SETTINGS_PAGES[from].parent;
+  if (!parent) return;
+  openSettingsPage(parent);
+  document.querySelector(from === "password" ? "#change-pw-open" : '#settings-topics [data-topic="' + from + '"]').focus();
+}
+
+function showSettingsRoot() {
+  openSettingsPage("root");
+  if (currentScreen !== "settings") showScreen("settings");
+}
+
+function leavePhones() {
+  showSettingsRoot();
+  $("phones-open").focus();
 }
 
 function renderSettingsTexts() {
@@ -4102,7 +4087,7 @@ function showUpdateAvailable(info) {
 
 function revealUpdatesPage() {
   if (currentScreen !== "settings" || settingsPage === "password") return;
-  if (settingsPage !== "updates") openSettingsPage("updates");
+  if (settingsPage !== "updates") enterSettingsPage("updates");
 }
 
 async function updateTelemetry(args) {
@@ -4331,7 +4316,7 @@ function renderAccountSettings() {
   const linked = linkState.linked;
   $("settings-user").classList.toggle("hidden", !linked);
   $("settings-local").classList.toggle("hidden", linked);
-  $("disconnect-btn").classList.toggle("hidden", !linked);
+  $("settings-closing").classList.toggle("hidden", !linked);
   if (!linked) return;
   const email = linkState.email || "";
   $("settings-user-email").textContent = email;
@@ -5015,13 +5000,6 @@ function wire() {
   $("qr-scan").addEventListener("click", qrScanScreens);
   $("qr-pick").addEventListener("click", qrPickImage);
   $("qr-paste").addEventListener("click", qrPasteImage);
-  $("btn-edit-toggle").addEventListener("click", () => {
-    editMode = !editMode;
-    if (editMode && selectMode) { selectMode = false; selectedIds = []; }
-    renderCodes();
-  });
-  $("btn-select-toggle").addEventListener("click", toggleSelectMode);
-
   $("select-done").addEventListener("click", exitSelectMode);
   $("bulk-select-all").addEventListener("click", bulkSelectAll);
   $("bulk-copy").addEventListener("click", copySelectedCode);
@@ -5037,8 +5015,6 @@ function wire() {
   $("btn-folders").addEventListener("click", openFoldersModal);
   $("btn-org-collections").addEventListener("click", toggleOrgCollections);
   $("folders-close").addEventListener("click", closeFoldersModal);
-  $("btn-settings").addEventListener("click", openSettings);
-  $("btn-lock").addEventListener("click", lockNow);
 
   $("edit-back").addEventListener("click", () => showScreen("main"));
   $("edit-cancel").addEventListener("click", () => showScreen("main"));
@@ -5087,14 +5063,14 @@ function wire() {
 
   $("settings-back").addEventListener("click", settingsBack);
   document.querySelectorAll("#settings-topics [data-topic]").forEach((row) => {
-    row.addEventListener("click", () => openSettingsPage(row.getAttribute("data-topic")));
+    row.addEventListener("click", () => enterSettingsPage(row.getAttribute("data-topic")));
   });
   $("install-id-row").addEventListener("click", async () => {
     if (await clipboardWrite(installId())) toast(t("settings.installIdCopied"));
   });
   $("change-pw-form").addEventListener("submit", doChangePassword);
   $("cp-new").addEventListener("input", updateChangePwStrength);
-  $("change-pw-open").addEventListener("click", () => openSettingsPage("password"));
+  $("change-pw-open").addEventListener("click", () => enterSettingsPage("password"));
 
   $("update-check-btn").addEventListener("click", () => runUpdateCheck("manual"));
   $("update-now-btn").addEventListener("click", installUpdate);
@@ -5314,9 +5290,13 @@ function wire() {
     if (!item) return;
     const tab = item.getAttribute("data-tab");
     if (tab === "codes") showScreen("main");
-    else if (tab === "phones") openPhones();
-    else if (tab === "account") openAccount();
+    else if (tab === "account" && linkState.linked) openAccount();
+    else if (tab === "account") openConnect(currentScreen);
+    else if (TAB_SCREENS[currentScreen] === "settings") showSettingsRoot();
+    else openSettings();
   });
+  $("phones-open").addEventListener("click", openPhones);
+  $("phones-back").addEventListener("click", leavePhones);
 
   $("phones-retry").addEventListener("click", loadPhones);
   $("phone-reveal-cancel").addEventListener("click", closePhoneReveal);
@@ -5423,6 +5403,7 @@ function wireGlobalKeys() {
         return;
       }
       if (currentScreen === "settings") settingsBack();
+      else if (currentScreen === "phones" && !closePhoneCodeList()) leavePhones();
       else if (currentScreen === "edit") showScreen("main");
       return;
     }
@@ -5558,7 +5539,6 @@ window.__csInternals = {
   enforceForcedUpdate,
   enterSelectMode,
   exitSelectMode,
-  toggleSelectMode,
   toggleSelection,
   bulkSelectAll,
   applyBulkFolder,

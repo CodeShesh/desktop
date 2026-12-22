@@ -1,6 +1,8 @@
 "use strict";
 
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 
 const { puppeteer, serveUi, findChrome } = require("./ui-harness");
 const catalog = require("../ui/i18n/en.json");
@@ -17,6 +19,22 @@ const SUBPIXEL = 0.5;
 const SMALLEST_WINDOW = { width: 420, height: 640, deviceScaleFactor: 1 };
 const LIST_SCROLL_PX = 24;
 const WITHOUT_ACCOUNT = { link_status: { linked: false } };
+const TABS = ["codes", "account", "settings"];
+const CODE_KINDS = [
+  { id: "notes", what: "a code on this computer only" },
+  { id: "mail", what: "a synced code" },
+  { id: "bank", what: "a code with a sync problem" },
+  { id: "cloud", what: "an organization code" },
+  { id: "wiki", what: "an organization code with a sync problem" },
+];
+const SELECT_KEYS = [
+  { key: "the context-menu key", press: (page) => page.keyboard.press("ContextMenu") },
+  { key: "Shift+F10", press: (page) => pressWith(page, "Shift", "F10") },
+];
+const UI_SOURCES = ["app.js", "index.html", "styles.css"];
+const REMOVED_CONTROLS = [
+  "btn-lock", "btn-edit-toggle", "btn-select-toggle", "btn-settings", "editMode", "edit-mode", "code-actions", "toggleSelectMode",
+];
 const DELETE_QUESTIONS = [
   { what: "one code on this computer only", codes: ["notes"], question: () => t("credential.deleteConfirm", { label: "Paper Notes" }) },
   { what: "one synced code", codes: ["mail"], question: () => t("credential.deleteConfirmSynced", { label: "Northwind Mail" }) },
@@ -229,10 +247,62 @@ async function touchHold(page, id, ms) {
   await session.detach();
   return beforeMenuEvent;
 }
-async function pressWithControl(page, key) {
-  await page.keyboard.down("Control");
+async function pressWith(page, modifier, key) {
+  await page.keyboard.down(modifier);
   await page.keyboard.press(key);
-  await page.keyboard.up("Control");
+  await page.keyboard.up(modifier);
+}
+
+function pressWithControl(page, key) {
+  return pressWith(page, "Control", key);
+}
+
+async function tabReachesActionBar(page) {
+  for (let i = 0; i < MAX_TAB_STOPS; i++) {
+    await page.keyboard.press("Tab");
+    if (await page.evaluate(() => !!document.activeElement.closest("#bulk-bar"))) return true;
+  }
+  return false;
+}
+
+function focusedElement(page) {
+  return page.evaluate(() => document.activeElement.outerHTML.slice(0, 120));
+}
+
+async function accountStateRebuilds(page, id) {
+  await page.evaluate((sel) => {
+    window.__rowBefore = document.querySelector(sel);
+    window.__callsBefore = window.__calls.length;
+    window.__listeners["account-state"]();
+  }, row(id));
+  return settles(page, (sel) => {
+    const now = document.querySelector(sel);
+    const reloaded = window.__calls.slice(window.__callsBefore).some((c) => c.cmd === "link_status");
+    return reloaded && !!now && now !== window.__rowBefore && !window.__rowBefore.isConnected;
+  }, row(id));
+}
+
+function selectStatus(page) {
+  return page.evaluate(() => {
+    const status = document.getElementById("select-status");
+    const label = document.getElementById("bulk-count-label");
+    return {
+      text: status.textContent,
+      rendered: status.checkVisibility() && status.getClientRects().length > 0,
+      inScreen: !!status.closest("#screen-main"),
+      role: status.getAttribute("role"),
+      live: status.getAttribute("aria-live"),
+      labelRole: label.getAttribute("role"),
+      labelLive: label.getAttribute("aria-live"),
+    };
+  });
+}
+
+function rowMarkup(page) {
+  return page.evaluate(() => ({
+    rowActions: document.querySelectorAll("#codes-list .code-actions, #codes-list [data-act]").length,
+    editMode: document.getElementById("screen-main").classList.contains("edit-mode"),
+  }));
 }
 
 function screen(page) {
@@ -270,12 +340,8 @@ function hasSelected(state, ...ids) {
   return state.selecting && state.bar && same(state.ids, ids) && same(state.rows, ids);
 }
 
-function hasStoppedSelecting(state) {
-  return !state.selecting && !state.bar && state.ids.length === 0 && state.rows.length === 0 && state.addButton;
-}
-
 function hasLeft(state) {
-  return hasStoppedSelecting(state) && state.tabBar;
+  return !state.selecting && !state.bar && state.ids.length === 0 && state.rows.length === 0 && state.addButton && state.tabBar;
 }
 
 function offers(state, actions) {
@@ -443,6 +509,14 @@ function checkDeleteQuestionTexts() {
   }
 }
 
+function checkRemovedControls() {
+  for (const name of UI_SOURCES) {
+    const source = fs.readFileSync(path.resolve(__dirname, "../ui", name), "utf8");
+    const found = REMOVED_CONTROLS.filter((control) => source.includes(control));
+    check(source.length > 0 && found.length === 0, `${name} keeps nothing of the removed header buttons and edit mode`, found);
+  }
+}
+
 const pageErrors = [];
 
 async function openApp(browser, port, options) {
@@ -499,28 +573,99 @@ const scenarios = [
       check(offers(removed, ALL_ACTIONS), "back to one code, the five actions return", removed);
     },
   },
-  {
-    name: "context-menu key",
+  ...SELECT_KEYS.map(({ key, press }) => ({
+    name: `selecting with ${key}`,
     run: async ({ page }) => {
       await page.focus(row("mail"));
-      await page.keyboard.press("ContextMenu");
+      await press(page);
       const raised = await page.evaluate(() => window.__contextMenus.length);
       const state = await screen(page);
-      check(raised === 1 && hasSelected(state, "mail"), "the context-menu key selects the focused code", { raised, state });
-      check(!state.menu && !state.tabBar && !state.addButton, "the context-menu key opens no menu and hides the tab bar and the add button", state);
-      check(state.focusedRow === "mail", "focus stays on that row", state);
-
-      let reached = false;
-      for (let i = 0; i < MAX_TAB_STOPS && !reached; i++) {
-        await page.keyboard.press("Tab");
-        reached = await page.evaluate(() => !!document.activeElement.closest("#bulk-bar"));
-      }
-      check(reached, "Tab reaches the action bar from that row", await page.evaluate(() => document.activeElement.outerHTML.slice(0, 120)));
+      check(raised === 1 && hasSelected(state, "mail"), `${key} selects the focused code with one context-menu event`, { raised, state });
+      check(!state.menu && !state.tabBar && !state.addButton, `${key} opens no menu and hides the tab bar and the add button`, state);
+      check(state.focusedRow === "mail", `after ${key} focus stays on that row`, state);
+      check(await tabReachesActionBar(page), `after ${key} Tab reaches the action bar from that row`, await focusedElement(page));
 
       await page.focus(row("github"));
-      await page.keyboard.press("ContextMenu");
+      await press(page);
       const added = await screen(page);
-      check(hasSelected(added, "mail", "github") && added.focusedRow === "github", "the key while selecting adds the focused code and keeps focus", added);
+      check(hasSelected(added, "mail", "github") && added.focusedRow === "github", `${key} while selecting adds the focused code and keeps focus`, added);
+    },
+  })),
+  ...SELECT_KEYS.map(({ key, press }) => ({
+    name: `account update after selecting with ${key}`,
+    run: async ({ page }) => {
+      await page.focus(row("mail"));
+      await press(page);
+      await phonesLoaded(page);
+      const rebuilt = await accountStateRebuilds(page, "mail");
+      const state = await screen(page);
+      check(
+        rebuilt && hasSelected(state, "mail") && state.focusedRow === "mail",
+        `after ${key} an account update rebuilds the rows and focus is on the new row`,
+        { rebuilt, state }
+      );
+      check(await tabReachesActionBar(page), `after ${key} and an account update Tab still reaches the action bar`, await focusedElement(page));
+    },
+  })),
+  {
+    name: "account update with the focus elsewhere",
+    run: async ({ page }) => {
+      await page.focus("#search-input");
+      const rebuiltBehindSearch = await accountStateRebuilds(page, "mail");
+      const search = await searchField(page);
+      check(rebuiltBehindSearch && search.focused, "an account update leaves the focus in the search field", { rebuiltBehindSearch, search });
+
+      await rightClick(page, "github");
+      await rightClick(page, "mail");
+      await phonesLoaded(page);
+      await page.focus("#bulk-folders");
+      const rebuiltBehindBar = await accountStateRebuilds(page, "mail");
+      const inBar = await page.evaluate(() => document.activeElement.id);
+      check(rebuiltBehindBar && inBar === "bulk-folders", "an account update leaves the focus in the action bar", { rebuiltBehindBar, inBar });
+
+      await page.focus(row("notes"));
+      await page.keyboard.press("Delete");
+      const asked = await screen(page);
+      const rebuiltBehindQuestion = await accountStateRebuilds(page, "notes");
+      const after = await screen(page);
+      check(
+        rebuiltBehindQuestion && asked.confirm && asked.focusedRow === "notes" &&
+          after.confirm && after.confirmText === asked.confirmText && after.focusedRow === "notes" &&
+          hasSelected(after, "github", "mail"),
+        "an account update behind the delete question leaves the focus on the same row and the question open",
+        { rebuiltBehindQuestion, asked, after }
+      );
+    },
+  },
+  {
+    name: "account update in a scrolled list",
+    run: async ({ page }) => {
+      await page.setViewport(SMALLEST_WINDOW);
+      const listPosition = () => page.evaluate((sel) => {
+        const list = document.getElementById("codes-list");
+        return {
+          top: list.scrollTop,
+          focusedRow: document.activeElement.dataset.id || null,
+          outOfView: document.querySelector(sel).getBoundingClientRect().bottom <= list.getBoundingClientRect().top,
+        };
+      }, row("github"));
+      const keepsPosition = async (label) => {
+        await page.$eval("#codes-list", (list) => { list.scrollTop = list.scrollHeight; });
+        const before = await listPosition();
+        const rebuilt = await accountStateRebuilds(page, "github");
+        const after = await listPosition();
+        check(
+          rebuilt && before.top > 0 && before.outOfView && before.focusedRow === "github" &&
+            after.top === before.top && after.outOfView && after.focusedRow === "github",
+          label,
+          { rebuilt, before, after }
+        );
+      };
+      await page.focus(row("github"));
+      await keepsPosition("an account update does not scroll the list back to the focused row");
+      await page.keyboard.press("ContextMenu");
+      await phonesLoaded(page);
+      await keepsPosition("an account update while selecting does not scroll the list back to the focused row");
     },
   },
   {
@@ -676,10 +821,11 @@ const scenarios = [
   {
     name: "nothing selected",
     run: async ({ page }) => {
-      await click(page, "#btn-select-toggle");
+      await rightClick(page, "mail");
       await phonesLoaded(page);
+      await rightClick(page, "mail");
       const empty = await screen(page);
-      check(hasSelected(empty), "the header button enters selection with nothing selected", empty);
+      check(hasSelected(empty) && !empty.tabBar, "clearing the only selected code stays in selection with nothing selected", empty);
       check(
         offers(empty, MANY_ACTIONS) && same(empty.disabled, MANY_ACTIONS),
         "with nothing selected Folders, Phones, Delete are disabled and Copy and Edit are absent",
@@ -1111,15 +1257,15 @@ const scenarios = [
       const byPointer = await screen(page);
       const underPointer = await topOf(page, "mail");
       check(
-        hasSelected(byPointer, "mail") && stayed(start, underPointer),
-        "a right click starts selecting without moving the row under the pointer",
+        hasSelected(byPointer, "mail") && !byPointer.tabBar && stayed(start, underPointer),
+        "a right click hides the tab bar and starts selecting without moving the row under the pointer",
         { start, underPointer, byPointer }
       );
 
       await page.click("#select-done");
       const done = await screen(page);
       const afterDone = await topOf(page, "mail");
-      check(hasStoppedSelecting(done) && stayed(start, afterDone), "Done returns the header without moving the rows", { start, afterDone, done });
+      check(hasLeft(done) && stayed(start, afterDone), "Done returns the header and the tab bar without moving the rows", { start, afterDone, done });
 
       await page.focus(row("github"));
       const focused = await topOf(page, "github");
@@ -1153,6 +1299,39 @@ const scenarios = [
     },
   },
   {
+    name: "tab bar without an account",
+    answers: WITHOUT_ACCOUNT,
+    run: async ({ page }) => {
+      await page.setViewport(SMALLEST_WINDOW);
+      const layout = await page.evaluate((sel) => {
+        const list = document.getElementById("codes-list");
+        const lastRow = document.querySelector(sel);
+        const bar = document.getElementById("bottom-nav");
+        const barTop = bar.getBoundingClientRect().top;
+        const lastRowAtStart = lastRow.getBoundingClientRect().bottom;
+        list.scrollTop = list.scrollHeight;
+        return {
+          tabs: [...bar.querySelectorAll(".nav-item")]
+            .filter((tab) => tab.checkVisibility({ visibilityProperty: true }))
+            .map((tab) => tab.dataset.tab),
+          barTop,
+          addButtonBottom: document.getElementById("fab-add").getBoundingClientRect().bottom,
+          lastRowIsLast: !lastRow.nextElementSibling,
+          lastRowAtStart,
+          lastRowScrolled: lastRow.getBoundingClientRect().bottom,
+        };
+      }, row("wiki"));
+      const state = await screen(page);
+      check(state.tabBar && layout.tabs.join() === TABS.join(), "without an account the tab bar shows codes, account and settings", { layout, state });
+      check(state.addButton && layout.addButtonBottom < layout.barTop, "without an account the add button sits above the tab bar", layout);
+      check(
+        layout.lastRowIsLast && layout.lastRowAtStart > layout.barTop && layout.lastRowScrolled <= layout.barTop,
+        "without an account the last code scrolls fully above the tab bar",
+        layout
+      );
+    },
+  },
+  {
     name: "codes header without an account while selecting",
     answers: WITHOUT_ACCOUNT,
     run: async ({ page }) => {
@@ -1178,7 +1357,7 @@ const scenarios = [
       const left = await screen(page);
       await click(page, "#header-connect");
       const opened = await settles(page, () => window.currentScreen === "connect");
-      check(hasStoppedSelecting(left) && opened, "after selecting ends, the connect button opens the connect screen", { left, opened });
+      check(hasLeft(left) && opened, "after selecting ends, the tab bar is back and the connect button opens the connect screen", { left, opened });
     },
   },
   { name: "crowded organization code in Hebrew", lang: "he", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
@@ -1198,6 +1377,84 @@ const scenarios = [
     },
   },
   {
+    name: "one selected code of each kind",
+    run: async ({ page }) => {
+      const outside = await rowMarkup(page);
+      check(outside.rowActions === 0 && !outside.editMode, "no row carries its own edit or delete button", outside);
+      for (const { id, what } of CODE_KINDS) {
+        await rightClick(page, id);
+        const state = await screen(page);
+        const markup = await rowMarkup(page);
+        check(
+          hasSelected(state, id) && ["bulk-edit", "bulk-delete"].every((action) => state.actions.includes(action) && !state.disabled.includes(action)),
+          `${what} offers Edit and Delete in the action bar`,
+          state
+        );
+        check(markup.rowActions === 0 && !markup.editMode, `selecting ${what} adds no button to a row`, markup);
+        await page.keyboard.press("Escape");
+      }
+    },
+  },
+  ...Object.entries(CATALOGS).map(([lang, { codes }]) => ({
+    name: `selection texts for a screen reader (${lang})`,
+    lang,
+    run: async ({ page }) => {
+      const hint = await page.evaluate(() => {
+        const el = document.getElementById("select-hint");
+        return {
+          text: el.textContent,
+          displayed: el.checkVisibility() || el.getClientRects().length > 0,
+          describedBy: [...document.querySelectorAll("#codes-list .code-card")].map((card) => card.getAttribute("aria-describedby")),
+        };
+      });
+      check(
+        hint.describedBy.length > 0 && hint.describedBy.every((id) => id === "select-hint"),
+        `every code points to the selection hint (${lang})`,
+        hint
+      );
+      check(!!codes.selectHint && hint.text === codes.selectHint && !hint.displayed, `the selection hint has its catalog text and is not displayed (${lang})`, hint);
+
+      const before = await selectStatus(page);
+      check(
+        before.rendered && before.inScreen && before.text === "" && before.role === "status" && before.live === "polite",
+        `the selection status is rendered and empty before selecting (${lang})`,
+        before
+      );
+      check(before.labelRole === null && before.labelLive === null, `the visible count is not announced a second time (${lang})`, before);
+
+      await page.evaluate(() => {
+        const status = document.getElementById("select-status");
+        window.__statusTexts = [];
+        new MutationObserver(() => window.__statusTexts.push(status.textContent))
+          .observe(status, { childList: true, characterData: true, subtree: true });
+      });
+      const one = codes.bulk.selectedOne;
+      const two = codes.bulk.selected.replace("{count}", "2");
+      await rightClick(page, "mail");
+      await phonesLoaded(page);
+      const selecting = await selectStatus(page);
+      const shown = await screen(page);
+      check(
+        selecting.rendered && selecting.text === one && shown.count === one,
+        `selecting a code puts the count text in the status (${lang})`,
+        { selecting, count: shown.count }
+      );
+      await click(page, "#select-done");
+      const ended = await selectStatus(page);
+      check(ended.rendered && ended.text === "", `the status empties when selection ends (${lang})`, ended);
+      await rightClick(page, "mail");
+      await phonesLoaded(page);
+      await rightClick(page, "github");
+      await page.keyboard.press("Escape");
+      const texts = await page.evaluate(() => window.__statusTexts);
+      check(
+        texts.join("|") === [one, "", one, two, ""].join("|"),
+        `each start of selection changes the status from empty to the count (${lang})`,
+        texts
+      );
+    },
+  })),
+  {
     name: "selected count for a screen reader",
     run: async ({ page }) => {
       await rightClick(page, "mail");
@@ -1205,14 +1462,19 @@ const scenarios = [
       const refreshes = await page.evaluate(() => {
         window.__countWrites = 0;
         new MutationObserver((records) => { window.__countWrites += records.length; })
-          .observe(document.getElementById("bulk-count-label"), { childList: true, characterData: true, subtree: true });
+          .observe(document.getElementById("select-status"), { childList: true, characterData: true, subtree: true });
         return window.__calls.filter((c) => c.cmd === "codes_now").length;
       });
       await until(page, (n) => window.__calls.filter((c) => c.cmd === "codes_now").length >= n + 2, refreshes);
       const writes = await page.evaluate(() => window.__countWrites);
       const state = await screen(page);
+      const status = await selectStatus(page);
       const count = await page.evaluate(() => tCount("codes.bulk.selected", 1));
-      check(writes === 0 && hasSelected(state, "mail") && state.count === count, "code refreshes do not announce an unchanged selected count again", { writes, count: state.count });
+      check(
+        writes === 0 && hasSelected(state, "mail") && state.count === count && status.text === count,
+        "code refreshes do not announce an unchanged selected count again",
+        { writes, count: state.count, status }
+      );
     },
   },
 ];
@@ -1239,6 +1501,8 @@ async function run() {
     check(pageErrors.length === 0, "no script error on the page", pageErrors);
     console.log("delete question texts");
     checkDeleteQuestionTexts();
+    console.log("removed controls");
+    checkRemovedControls();
   } finally {
     if (browser) await browser.close();
     server.close();

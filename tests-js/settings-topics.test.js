@@ -18,6 +18,29 @@ const UPDATE = { available: true, version: "0.4.0", current_version: APP_VERSION
 const LINKED = { linked: true, email: EMAIL, language: null, server_url: "https://account.example.test", last_sync_at: 1798000000, needs_reauth: false };
 const UNLINKED = { linked: false };
 
+const ACCOUNT = { email: EMAIL, plan: "free", plan_display_name: "Free", plan_max_credentials: 50, plan_max_phones: 3 };
+const PREVIEW = { deleted: [], kept: [], deleted_count: 0, kept_count: 0, pending_changes: 0, local_changes: 0 };
+const POLICY = { locked: false, managed: false, update_required: false, codes_locked: false };
+const UPDATE_REQUIRED = { ...POLICY, update_required: true, min_app_version: "9.0.0", current_version: APP_VERSION };
+
+const CODES = [
+  { id: "code-1", server_id: "server-code-1", label: "Demo Mail", account: "dana@example.com" },
+  { id: "code-2", server_id: "server-code-2", label: "Demo Bank", account: "dana@bank.test" },
+].map((code) => ({ ...code, folder_ids: [], collection_ids: [], is_shared: false }));
+const PHONES = ["phone-1", "phone-2", "phone-3"].map((id, i) => ({
+  id,
+  phone_e164: "+97250000000" + (i + 1),
+  is_primary: i === 0,
+  is_verified: true,
+  has_pin: true,
+  totp_credential_ids: CODES[0].server_id,
+}));
+const LAST_PHONE = PHONES[PHONES.length - 1].id;
+const PHONE_LIST_BUTTON = `[data-toggle-dropdown="${LAST_PHONE}"]`;
+const PHONE_SAVE_BUTTON = `[data-save-credentials="${LAST_PHONE}"]`;
+
+const TABS = ["codes", "account", "settings"];
+
 const TOPICS = {
   data: { title: "settings.secData", controls: ["export-open", "import-open"] },
   security: { title: "settings.security", controls: ["change-pw-open", "autolock-select", "clipboard-clear-toggle"] },
@@ -37,6 +60,8 @@ const TOPICS = {
 };
 const TOPIC_NAMES = Object.keys(TOPICS);
 const TOPIC_ROWS = TOPIC_NAMES.map((name) => "topic:" + name);
+const ROOT_WITH_ACCOUNT = ["sync-now-btn", "phones-open", "lock-now-btn", ...TOPIC_ROWS, "disconnect-btn"];
+const ROOT_WITHOUT_ACCOUNT = ["connect-account-btn", "lock-now-btn", ...TOPIC_ROWS];
 
 const failures = [];
 let checks = 0;
@@ -74,17 +99,20 @@ async function openApp(context, port, options) {
     window.__answers = {
       vault_status: { exists: true, unlocked: true, portable: false, data_dir: o.dataDir },
       install_id: o.installId,
-      policy_status: { locked: false, managed: false, update_required: false, codes_locked: false },
+      policy_status: o.policy,
       autolock_get: { minutes: 0 },
       codes_now: [],
-      list_data: { credentials: [], folders: [], collections: [], organization_name: null },
+      list_data: { credentials: o.codes, folders: [], collections: [], organization_name: null },
       link_status: o.linkStatus,
       sync_now: { pulled: 0, pushed: 0, deleted: 0, errors: [] },
       analytics_carry_over: true,
       analytics_enabled: false,
       app_runtime_info: { app_version: o.appVersion, os_version: "Windows 11" },
       autostart_status: { supported: true, enabled: false },
-      disconnect_preview: { deleted: [], kept: [], deleted_count: 0, kept_count: 0, pending_changes: 0, local_changes: 0 },
+      disconnect_preview: o.preview,
+      account_info: o.account,
+      devices_list: [],
+      phones_list: o.phones,
     };
     window.__hold = (cmd) => {
       const held = {};
@@ -129,6 +157,11 @@ async function openApp(context, port, options) {
     dataDir: DATA_DIR,
     installId: INSTALL_ID,
     appVersion: APP_VERSION,
+    policy: POLICY,
+    preview: PREVIEW,
+    account: ACCOUNT,
+    codes: options.codes ? CODES : [],
+    phones: PHONES,
   });
 
   await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: "networkidle0" });
@@ -148,6 +181,11 @@ async function openApp(context, port, options) {
 async function press(page, selector) {
   await page.waitForFunction((s) => window.__shown(s), {}, selector);
   await page.evaluate((s) => document.querySelector(s).click(), selector);
+}
+
+async function pressTab(page, tab) {
+  await page.waitForFunction((t) => window.__shown(`#bottom-nav [data-tab="${t}"]`), {}, tab);
+  await page.click(`#bottom-nav [data-tab="${tab}"]`);
 }
 
 function where(page) {
@@ -184,14 +222,66 @@ function countCalls(page, cmd) {
   return page.evaluate((c) => window.__calls.filter((x) => x.cmd === c).length, cmd);
 }
 
+function focused(page) {
+  return page.evaluate(() => {
+    const el = document.activeElement;
+    const { topic, tab, toggleDropdown } = el.dataset;
+    if (topic) return "topic:" + topic;
+    if (tab) return "tab:" + tab;
+    if (toggleDropdown) return "code list of " + toggleDropdown;
+    return el.id;
+  });
+}
+
+function transitionsEnd(page) {
+  return page.evaluate(async () => {
+    const running = () => document.getAnimations().filter((animation) => animation instanceof CSSTransition);
+    for (let transitions = running(); transitions.length > 0; transitions = running()) {
+      await Promise.allSettled(transitions.map((transition) => transition.finished));
+    }
+  });
+}
+
+async function resizeWindow(page, height) {
+  await page.setViewport({ width: 420, height });
+  await page.waitForFunction((h) => window.innerHeight === h, {}, height);
+  await transitionsEnd(page);
+}
+
+async function bar(page) {
+  await transitionsEnd(page);
+  return page.evaluate(() => {
+    const nav = document.getElementById("bottom-nav");
+    const visibility = getComputedStyle(nav).visibility;
+    const items = [...nav.querySelectorAll(".nav-item")];
+    return {
+      drawn: nav.getClientRects().length > 0 && visibility === "visible",
+      visibility,
+      tabs: items.map((el) => el.dataset.tab),
+      texts: items.map((el) => el.textContent.trim()),
+      lefts: items.map((el) => el.getBoundingClientRect().left),
+      active: items.filter((el) => el.classList.contains("active")).map((el) => el.dataset.tab),
+      current: items.filter((el) => el.hasAttribute("aria-current")).map((el) => [el.dataset.tab, el.getAttribute("aria-current")]),
+    };
+  });
+}
+
+function marks(state, tab) {
+  return state.drawn && same(state.active, [tab]) && same(state.current, [[tab, "page"]]);
+}
+
+function barTexts(lang) {
+  return TABS.map((tab) => text(lang, "nav." + tab));
+}
+
 async function openTopic(page, name) {
   await press(page, `#settings-topics [data-topic="${name}"]`);
 }
 
 async function rootWithAccount(page) {
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   const state = await where(page);
-  check(onPage(state, "root"), "the settings button opens the root", state);
+  check(onPage(state, "root"), "the Settings tab opens the root", state);
 
   const rows = await page.evaluate(() =>
     [...document.querySelectorAll("#settings-topics [data-topic]")]
@@ -202,8 +292,7 @@ async function rootWithAccount(page) {
   check(same(rows, expectedRows), "the root lists the six topics by their names", rows);
 
   const controls = await visibleControls(page);
-  const expected = ["sync-now-btn", ...TOPIC_ROWS, "lock-now-btn", "disconnect-btn"];
-  check(same(controls, expected), "the root shows no setting control and closes with lock and disconnect", controls);
+  check(same(controls, ROOT_WITH_ACCOUNT), "the root shows no setting control, has the phones and the lock before the topics and closes with disconnect", controls);
 
   const account = await page.evaluate(() => ({
     email: document.getElementById("settings-user-email").textContent,
@@ -236,14 +325,23 @@ async function rootWithAccount(page) {
   await page.keyboard.press("Escape");
   const closed = { modal: await shown(page, "#disconnect-modal"), state: await where(page) };
   check(!closed.modal && onPage(closed.state, "root"), "disconnect opens its confirmation and Escape returns to the root", closed);
+  await rootHasNoWayBack(page);
+}
+
+async function rootHasNoWayBack(page) {
+  const before = await shown(page, "#settings-back");
+  await page.keyboard.press("Escape");
+  const after = { back: await shown(page, "#settings-back"), state: await where(page) };
+  check(!before && !after.back && onPage(after.state, "root"), "the root has no Back and Escape stays on it", { before, after });
 }
 
 async function topicPages(page) {
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   for (const name of TOPIC_NAMES) {
     await openTopic(page, name);
     const opened = await where(page);
     const controls = await visibleControls(page);
+    const focusOnOpen = await focused(page);
     const head = { title: await textOf(page, "#settings-title"), back: await textOf(page, "#settings-back-label") };
     check(onPage(opened, name) && same(controls, TOPICS[name].controls), `the ${name} page shows exactly its settings`, { opened, controls });
     check(
@@ -253,11 +351,18 @@ async function topicPages(page) {
     );
     await press(page, "#settings-back");
     const afterBack = await where(page);
+    const focusOnBack = await focused(page);
     check(onPage(afterBack, "root"), `Back returns from the ${name} page to the root`, afterBack);
     await openTopic(page, name);
     await page.keyboard.press("Escape");
     const afterEscape = await where(page);
+    const focusOnEscape = await focused(page);
     check(onPage(afterEscape, "root"), `Escape returns from the ${name} page to the root`, afterEscape);
+    check(
+      focusOnOpen === "settings-back" && focusOnBack === "topic:" + name && focusOnEscape === "topic:" + name,
+      `the focus goes to Back on the ${name} page and to its row after the return`,
+      { focusOnOpen, focusOnBack, focusOnEscape }
+    );
   }
 
   await openTopic(page, "about");
@@ -286,29 +391,38 @@ async function topicPages(page) {
     await openTopic(page, "security");
     await press(page, "#change-pw-open");
     const steps = [await where(page)];
+    const focus = [await focused(page)];
     const backLabel = await textOf(page, "#settings-back-label");
-    for (let i = 0; i < 3; i++) {
-      await leave();
+    for (const step of [leave, leave, () => page.keyboard.press("Escape")]) {
+      await step();
       steps.push(await where(page));
+      focus.push(await focused(page));
     }
     check(
       onPage(steps[0], "password") && backLabel === text("he", "settings.security") && onPage(steps[1], "security") &&
-        onPage(steps[2], "root") && steps[3].screen === "main",
-      `${label} goes from the password page to Security, the root and the codes`,
+        onPage(steps[2], "root") && onPage(steps[3], "root"),
+      `${label} goes from the password page to Security and the root and stays there`,
       { steps, backLabel }
     );
-    await press(page, "#btn-settings");
+    check(
+      same(focus.slice(0, 3), ["cp-current", "change-pw-open", "topic:security"]),
+      `${label} from the password page leaves the focus on the row that opened each page`,
+      focus
+    );
   }
 }
 
 async function rootWithoutAccount(page) {
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   const controls = await visibleControls(page);
   check(
-    same(controls, ["connect-account-btn", ...TOPIC_ROWS, "lock-now-btn"]),
-    "without an account the closing group holds only the lock",
+    same(controls, ROOT_WITHOUT_ACCOUNT),
+    "without an account the root has no phones and no disconnect",
     controls
   );
+  const accountOnly = { phones: await shown(page, "#phones-open"), closing: await shown(page, "#settings-closing") };
+  check(!accountOnly.phones && !accountOnly.closing, "without an account the phones row and the closing group are not drawn", accountOnly);
+  await rootHasNoWayBack(page);
   const row = await page.evaluate(() => ({
     account: window.__shown("#settings-user"),
     label: document.querySelector("#settings-local .row-label").textContent.trim(),
@@ -336,12 +450,14 @@ async function rootWithoutAccount(page) {
   await page.waitForFunction(() => window.currentScreen === "unlock");
   const locks = await countCalls(page, "vault_lock");
   check(locks === 1, "the lock row locks the vault", locks);
+  const locked = await bar(page);
+  check(!locked.drawn, "the bar is not drawn on the unlock screen", locked);
 }
 
 async function foundUpdates(page) {
   await page.waitForFunction(() => window.__calls.some((c) => c.cmd === "check_for_update") && !updateBusy);
 
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   await openTopic(page, "updates");
   await page.evaluate(() => window.__hold("check_for_update"));
   await press(page, "#update-check-btn");
@@ -402,7 +518,7 @@ async function installProgress(page) {
     window.__csInternals.notifyUpdateAvailable(info);
     window.__hold("install_update");
   }, UPDATE);
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   const before = await where(page);
   await press(page, "#update-banner-now");
   await page.waitForFunction(() => window.__calls.some((c) => c.cmd === "install_update"));
@@ -454,7 +570,7 @@ async function updateNotes(page) {
   const panelOpen = () => page.evaluate(() => document.getElementById("update-notes-toggle").getAttribute("aria-expanded") === "true");
   const bannerOpen = () => page.evaluate(() => document.getElementById("update-banner-notes-toggle").getAttribute("aria-expanded") === "true");
 
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   await page.evaluate((info) => window.__csInternals.notifyUpdateAvailable(info), UPDATE);
   await press(page, "#update-notes-toggle");
   const opened = await panelOpen();
@@ -476,15 +592,16 @@ async function updateNotes(page) {
   await page.keyboard.press("Escape");
   const fromDisplay = { state: await where(page), open: await panelOpen() };
   await page.keyboard.press("Escape");
-  const fromRoot = await where(page);
+  const fromRoot = { state: await where(page), open: await panelOpen() };
   check(
-    leftOpen && onPage(fromDisplay.state, "root") && fromDisplay.open && fromRoot.screen === "main",
+    leftOpen && onPage(fromDisplay.state, "root") && fromDisplay.open && onPage(fromRoot.state, "root") && fromRoot.open,
     "notes left open on the Updates page do not take an Escape on another page",
     { leftOpen, fromDisplay, fromRoot }
   );
 
+  await pressTab(page, "codes");
   await page.evaluate((info) => window.__csInternals.notifyUpdateAvailable(info), UPDATE);
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   await openTopic(page, "general");
   await press(page, "#update-banner-notes-toggle");
   const bannerOpened = await bannerOpen();
@@ -506,6 +623,7 @@ async function languageChange(page) {
     storage: document.getElementById("storage-mode").textContent,
     footerVersionLabel: document.querySelector(".settings-footer [data-i18n]").textContent,
     footerInstall: document.getElementById("settings-footer-install").textContent,
+    tabs: [...document.querySelectorAll("#bottom-nav .nav-item")].map((el) => el.textContent.trim()),
   }));
   const expected = (lang) => ({
     title: text(lang, "settings.secDisplay"),
@@ -513,9 +631,10 @@ async function languageChange(page) {
     storage: text(lang, "settings.installed"),
     footerVersionLabel: text(lang, "settings.version"),
     footerInstall: text(lang, "settings.installInstalled"),
+    tabs: barTexts(lang),
   });
 
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   await openTopic(page, "display");
   const hebrew = await readTexts();
   check(same(hebrew, expected("he")), "the Display page starts with the Hebrew texts", hebrew);
@@ -544,7 +663,7 @@ async function changePassword(page) {
   const next = randomPassword();
   const submit = () => press(page, '#change-pw-form button[type="submit"]');
 
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   await openTopic(page, "security");
   await press(page, "#change-pw-open");
   await page.type("#cp-current", current);
@@ -584,7 +703,7 @@ async function changePassword(page) {
 async function passwordAnswerAfterLeaving(page) {
   const next = randomPassword();
 
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   await openTopic(page, "security");
   await press(page, "#change-pw-open");
   await page.type("#cp-current", randomPassword());
@@ -613,7 +732,7 @@ async function lockWhileTypingPassword(page) {
   const typed = randomPassword();
   const lengths = () => page.evaluate(() => ["cp-current", "cp-new", "cp-confirm"].map((id) => document.getElementById(id).value.length));
 
-  await press(page, "#btn-settings");
+  await pressTab(page, "settings");
   await openTopic(page, "security");
   await press(page, "#change-pw-open");
   await page.type("#cp-current", randomPassword());
@@ -663,6 +782,501 @@ function fileWindows(lang) {
   };
 }
 
+async function openPhonesPage(page) {
+  await press(page, "#phones-open");
+  await page.waitForFunction(() => window.currentScreen === "phones" && window.__shown("#phones-list .group"));
+}
+
+async function changePhoneWithoutSaving(page) {
+  await press(page, PHONE_LIST_BUTTON);
+  await press(page, `[data-add-cred][data-phone-id="${LAST_PHONE}"]`);
+  await page.waitForFunction((s) => window.__shown(s), {}, PHONE_SAVE_BUTTON);
+}
+
+async function barWithAccount(page) {
+  const main = await bar(page);
+  check(
+    main.drawn && same(main.tabs, TABS) && same(main.texts, barTexts("he")),
+    "the bar has Codes, Account and Settings with their Hebrew catalog names",
+    main
+  );
+  check(main.lefts[0] > main.lefts[1] && main.lefts[1] > main.lefts[2], "in Hebrew the tabs run from right to left", main.lefts);
+  check(marks(main, "codes"), "the codes mark the Codes tab", main);
+
+  await pressTab(page, "account");
+  await page.waitForFunction(() => window.currentScreen === "account" && window.__shown("#account-content"));
+  const account = await bar(page);
+  check(marks(account, "account"), "the account page marks the Account tab", account);
+
+  await pressTab(page, "settings");
+  const root = { state: await where(page), bar: await bar(page) };
+  check(onPage(root.state, "root") && marks(root.bar, "settings"), "the settings root marks the Settings tab", root);
+
+  for (const name of TOPIC_NAMES) {
+    await openTopic(page, name);
+    const topic = { state: await where(page), bar: await bar(page) };
+    check(onPage(topic.state, name) && marks(topic.bar, "settings"), `the ${name} page marks the Settings tab`, topic);
+    await press(page, "#settings-back");
+  }
+
+  await openPhonesPage(page);
+  const phones = await bar(page);
+  check(marks(phones, "settings"), "the phones page marks the Settings tab", phones);
+  await press(page, "#phones-back");
+
+  await openTopic(page, "security");
+  await press(page, "#change-pw-open");
+  const password = { state: await where(page), bar: await bar(page) };
+  await press(page, "#settings-back");
+  const security = { state: await where(page), bar: await bar(page) };
+  check(onPage(password.state, "password") && !password.bar.drawn, "the bar is not drawn on the password page", password);
+  check(onPage(security.state, "security") && marks(security.bar, "settings"), "the bar returns with the Security page", security);
+
+  await pressTab(page, "codes");
+  const codes = { state: await where(page), bar: await bar(page) };
+  check(codes.state.screen === "main" && marks(codes.bar, "codes"), "the Codes tab returns to the codes", codes);
+
+  await page.evaluate((id) => window.__csInternals.enterSelectMode(id), CODES[0].id);
+  const selecting = await bar(page);
+  await page.evaluate(() => window.__csInternals.exitSelectMode());
+  const selected = await bar(page);
+  check(!selecting.drawn && marks(selected, "codes"), "the bar is not drawn while codes are being selected", { selecting, selected });
+
+  await page.evaluate((id) => window.__csInternals.openEdit(id), CODES[0].id);
+  const editing = { state: await where(page), bar: await bar(page) };
+  check(editing.state.screen === "edit" && !editing.bar.drawn, "the bar is not drawn on the edit screen", editing);
+}
+
+async function barWithoutAccount(page) {
+  const main = await bar(page);
+  check(
+    main.drawn && same(main.tabs, TABS) && same(main.texts, barTexts("en")),
+    "without an account the bar has the same three tabs with their English catalog names",
+    main
+  );
+  check(main.lefts[0] < main.lefts[1] && main.lefts[1] < main.lefts[2], "in English the tabs run from left to right", main.lefts);
+  check(marks(main, "codes"), "without an account the codes mark the Codes tab", main);
+
+  await pressTab(page, "settings");
+  const root = { state: await where(page), bar: await bar(page) };
+  check(onPage(root.state, "root") && marks(root.bar, "settings"), "without an account the settings root marks the Settings tab", root);
+
+  await openTopic(page, "about");
+  const topic = { state: await where(page), bar: await bar(page) };
+  check(onPage(topic.state, "about") && marks(topic.bar, "settings"), "without an account a topic page marks the Settings tab", topic);
+}
+
+function settingsTabWithoutCalls(page) {
+  return page.evaluate(async () => {
+    const callsSettled = () => new Promise((resolve) => { setTimeout(resolve, 100); });
+    await callsSettled();
+    const before = window.__calls.length;
+    document.querySelector('#bottom-nav [data-tab="settings"]').click();
+    await callsSettled();
+    return window.__calls.slice(before).map((call) => call.cmd);
+  });
+}
+
+async function settingsTab(page) {
+  await pressTab(page, "settings");
+  const focusFromCodes = await focused(page);
+
+  for (const tab of ["codes", "account"]) {
+    await openTopic(page, "display");
+    await pressTab(page, tab);
+    await page.waitForFunction((screen) => window.currentScreen === screen, {}, tab === "codes" ? "main" : "account");
+    await pressTab(page, "settings");
+    const state = await where(page);
+    check(onPage(state, "root"), `the Settings tab from the ${tab} tab opens the root after a topic page was left open`, state);
+  }
+
+  await openTopic(page, "general");
+  await pressTab(page, "settings");
+  const fromTopic = { state: await where(page), focus: await focused(page) };
+  check(
+    focusFromCodes === "tab:settings" && onPage(fromTopic.state, "root") && fromTopic.focus === "tab:settings",
+    "the Settings tab keeps the focus when it opens the root from the codes and from a topic page",
+    { focusFromCodes, fromTopic }
+  );
+
+  const onRoot = { calls: await settingsTabWithoutCalls(page), state: await where(page) };
+  check(onRoot.calls.length === 0 && onPage(onRoot.state, "root"), "the Settings tab on the root changes nothing and asks the backend nothing", onRoot);
+}
+
+async function foundUpdateStays(page) {
+  await page.waitForFunction(() => window.__calls.some((c) => c.cmd === "check_for_update") && !updateBusy);
+  await pressTab(page, "settings");
+  await page.evaluate((info) => window.__csInternals.notifyUpdateAvailable(info), UPDATE);
+  const found = { state: await where(page), panel: await shown(page, "#update-available-panel") };
+  check(onPage(found.state, "updates") && found.panel, "a found update is shown on the Updates page", found);
+
+  for (const [label, open] of [
+    ["a topic page", async () => {}],
+    ["the phones page", () => openPhonesPage(page)],
+  ]) {
+    await open();
+    const calls = await settingsTabWithoutCalls(page);
+    const root = await where(page);
+    check(onPage(root, "root") && calls.length === 0, `the Settings tab from ${label} shows the root and asks the backend nothing`, { root, calls });
+    await openTopic(page, "updates");
+    const panel = { shown: await shown(page, "#update-available-panel"), title: await textOf(page, "#update-available-title") };
+    check(panel.shown && panel.title.includes(UPDATE.version), `the found update is still shown after the Settings tab from ${label}`, panel);
+    await press(page, "#settings-back");
+  }
+}
+
+async function rootGroups(page) {
+  await pressTab(page, "settings");
+  const rows = await page.evaluate(() => {
+    const drawn = (id, part) => window.__shown(`#${id} ${part}`);
+    const groups = [...document.querySelectorAll('#screen-settings [data-page="root"] .group')].filter((el) => el.getClientRects().length > 0);
+    return {
+      phones: {
+        text: document.getElementById("phones-open").textContent.trim(),
+        tile: drawn("phones-open", ".row-tile svg"),
+        chevron: drawn("phones-open", ".row-chevron"),
+      },
+      lock: {
+        text: document.getElementById("lock-now-btn").textContent.trim(),
+        tile: drawn("lock-now-btn", ".row-tile svg"),
+      },
+      groups: groups.map((el) => el.id || [...el.querySelectorAll("button")].map((button) => button.id).join()),
+    };
+  });
+  check(same(rows.phones, { text: text("en", "phones.title"), tile: true, chevron: true }), "the phones row has its catalog name, a tile and a chevron", rows.phones);
+  check(same(rows.lock, { text: text("en", "settings.lockVault"), tile: true }), "the lock row has its catalog name and a tile", rows.lock);
+  check(
+    same(rows.groups, ["settings-user", "lock-now-btn", "settings-topics", "settings-closing"]),
+    "the lock has a group of its own between the account and the topics",
+    rows.groups
+  );
+}
+
+async function phonesPage(page) {
+  await pressTab(page, "settings");
+  const callsBefore = await countCalls(page, "phones_list");
+  await openPhonesPage(page);
+  const opened = {
+    calls: (await countCalls(page, "phones_list")) - callsBefore,
+    phones: await page.evaluate(() => document.querySelectorAll("#phones-list .phone-number").length),
+  };
+  check(opened.calls === 1 && opened.phones === PHONES.length, "the phones row opens the phones page and loads its phones once", opened);
+
+  const back = await page.evaluate(() => {
+    const el = document.getElementById("phones-back");
+    return { drawn: window.__shown("#phones-back"), label: el.textContent.trim(), title: el.title, name: el.getAttribute("aria-label") };
+  });
+  check(
+    same(back, { drawn: true, label: text("he", "settings.title"), title: text("he", "common.back"), name: text("he", "common.back") }),
+    "the phones page leads back to Settings and names the control Back",
+    back
+  );
+
+  for (const [label, leave] of [
+    ["Back", () => press(page, "#phones-back")],
+    ["Escape", () => page.keyboard.press("Escape")],
+  ]) {
+    await leave();
+    const after = { state: await where(page), focus: await focused(page) };
+    check(
+      onPage(after.state, "root") && after.focus === "phones-open",
+      `${label} returns from the phones page to the root with the focus on the phones row`,
+      after
+    );
+    await openPhonesPage(page);
+  }
+}
+
+async function phonesEscape(page) {
+  const readPhone = () => page.evaluate((list, save, id) => ({
+    screen: window.currentScreen,
+    list: window.__shown(".code-dropdown:not(.hidden)"),
+    save: window.__shown(save),
+    codes: document.querySelectorAll(`[data-remove-cred][data-phone-id="${id}"]`).length,
+  }), PHONE_LIST_BUTTON, PHONE_SAVE_BUTTON, LAST_PHONE);
+
+  await pressTab(page, "settings");
+  await openPhonesPage(page);
+  await changePhoneWithoutSaving(page);
+  await press(page, PHONE_LIST_BUTTON);
+  await page.focus(`[data-search-phone-id="${LAST_PHONE}"]`);
+  const open = await readPhone();
+  check(same(open, { screen: "phones", list: true, save: true, codes: CODES.length }), "a phone with an unsaved change shows its list of codes", open);
+
+  await page.keyboard.press("Escape");
+  const first = { phone: await readPhone(), focus: await focused(page) };
+  check(
+    same(first.phone, { screen: "phones", list: false, save: true, codes: CODES.length }) && first.focus === "code list of " + LAST_PHONE,
+    "the first Escape closes only the list of codes, keeps the unsaved change and focuses the button that opened it",
+    first
+  );
+
+  await page.keyboard.press("Escape");
+  const second = { state: await where(page), focus: await focused(page), saved: await countCalls(page, "phone_set_credentials") };
+  check(
+    onPage(second.state, "root") && second.focus === "phones-open" && second.saved === 0,
+    "the next Escape returns to the root without saving",
+    second
+  );
+}
+
+async function accountTabWithoutAccount(page) {
+  const origins = {
+    "the codes": { open: () => pressTab(page, "codes"), returned: (state) => state.screen === "main", tab: "codes" },
+    "the settings root": { open: () => pressTab(page, "settings"), returned: (state) => onPage(state, "root"), tab: "settings" },
+    "a topic page": { open: () => openTopic(page, "general"), returned: (state) => onPage(state, "general"), tab: "settings" },
+  };
+  for (const [label, origin] of Object.entries(origins)) {
+    await origin.open();
+    await pressTab(page, "account");
+    const connect = { state: await where(page), bar: await bar(page), asked: await countCalls(page, "account_info") };
+    check(
+      connect.state.screen === "connect" && !connect.bar.drawn && connect.asked === 0,
+      `without an account the Account tab opens the connect screen without the bar from ${label}`,
+      connect
+    );
+    await press(page, "#connect-back");
+    const after = { state: await where(page), bar: await bar(page) };
+    check(origin.returned(after.state) && marks(after.bar, origin.tab), `Back on the connect screen returns to ${label}`, after);
+  }
+}
+
+async function tabReachesBar(page, presses) {
+  await transitionsEnd(page);
+  for (let i = 0; i < presses; i++) {
+    await page.keyboard.press("Tab");
+    if (await page.evaluate(() => !!document.activeElement.closest(".nav-item"))) return true;
+  }
+  return false;
+}
+
+async function barUnderDialogs(page) {
+  const SHORT_ENOUGH_TO_SCROLL = 200;
+  await resizeWindow(page, SHORT_ENOUGH_TO_SCROLL);
+  const scrollTop = () => page.evaluate(() => document.getElementById("settings-scroll").scrollTop);
+
+  for (const { dialog, from, open, close } of [
+    { dialog: "#disconnect-modal", from: "root", open: "#disconnect-btn", close: "#disconnect-cancel" },
+    { dialog: "#export-modal", from: "data", open: "#export-open", close: "#export-cancel" },
+    { dialog: "#import-modal", from: "data", open: "#import-open", close: "#import-cancel" },
+  ]) {
+    await pressTab(page, "settings");
+    if (from !== "root") await openTopic(page, from);
+    await transitionsEnd(page);
+    await page.evaluate(() => { document.getElementById("settings-scroll").scrollTop = 30; });
+    const before = await scrollTop();
+    const openDialog = async () => {
+      await press(page, open);
+      await page.waitForFunction((s) => window.__shown(s), {}, dialog);
+      return bar(page);
+    };
+    const closeDialog = async () => {
+      await press(page, close);
+      return { dialog: await shown(page, dialog), bar: await bar(page), before, scrollTop: await scrollTop(), state: await where(page) };
+    };
+
+    const under = { bar: await openDialog(), scrollTop: await scrollTop() };
+    const after = await closeDialog();
+    check(under.bar.visibility === "hidden" && !under.bar.drawn, `${dialog} hides the bar`, under);
+    check(
+      !after.dialog && onPage(after.state, from) && marks(after.bar, "settings"),
+      `closing ${dialog} brings the bar back over the same page`,
+      after
+    );
+    check(
+      before > 0 && under.scrollTop === before && after.scrollTop === before,
+      `opening and closing ${dialog} does not move the page under it`,
+      { before, under: under.scrollTop, after: after.scrollTop }
+    );
+
+    await openDialog();
+    const reached = await tabReachesBar(page, 40);
+    const afterTabs = await closeDialog();
+    check(!reached, `40 presses of Tab in ${dialog} never land on the bar`, { reached });
+    check(marks(afterTabs.bar, "settings"), `closing ${dialog} after the Tab presses brings the bar back`, afterTabs);
+    const reachedAgain = await tabReachesBar(page, 40);
+    check(reachedAgain, `after ${dialog} closes the Tab key reaches the bar again`, { reachedAgain });
+  }
+}
+
+async function confirmDisconnect(page) {
+  await page.waitForFunction(() => window.__shown("#disconnect-modal"));
+  await page.evaluate((unlinked, policy) => {
+    window.__answers.disconnect = { outcome: "disconnected", server_unreachable: false };
+    window.__answers.link_status = unlinked;
+    window.__answers.policy_status = policy;
+  }, UNLINKED, POLICY);
+  await press(page, "#disconnect-confirm");
+  await page.waitForFunction(() => !window.__shown("#disconnect-modal"));
+  return { state: await where(page), bar: await bar(page), linked: await page.evaluate(() => window.__csInternals.getState().linkState.linked) };
+}
+
+async function disconnectFromSettings(page) {
+  await pressTab(page, "settings");
+  await press(page, "#disconnect-btn");
+  const after = await confirmDisconnect(page);
+  const controls = await visibleControls(page);
+  check(
+    !after.linked && onPage(after.state, "root") && marks(after.bar, "settings") && same(controls, ROOT_WITHOUT_ACCOUNT),
+    "a disconnect confirmed in Settings stays on the root, which turns into the one without an account",
+    { after, controls }
+  );
+}
+
+async function disconnectFromAccount(page) {
+  await pressTab(page, "account");
+  await press(page, "#account-disconnect-btn");
+  const after = await confirmDisconnect(page);
+  check(
+    !after.linked && after.state.screen === "main" && marks(after.bar, "codes"),
+    "a disconnect confirmed on the account page lands on the codes",
+    after
+  );
+}
+
+async function disconnectFromPhones(page) {
+  await pressTab(page, "settings");
+  await openPhonesPage(page);
+  await page.evaluate(async (required) => {
+    window.__answers.policy_status = required;
+    await refreshOrgPolicy();
+  }, UPDATE_REQUIRED);
+  await press(page, "#policy-update-disconnect");
+  const under = await where(page);
+  const after = await confirmDisconnect(page);
+  check(
+    under.screen === "phones" && !after.linked && after.state.screen === "main" && marks(after.bar, "codes"),
+    "a disconnect confirmed over the phones page lands on the codes",
+    { under, after }
+  );
+}
+
+const LINKED_PAGES = {
+  "the account page": async (page) => {
+    await pressTab(page, "account");
+    await page.waitForFunction(() => window.__shown("#account-content"));
+  },
+  "the phones page": async (page) => {
+    await pressTab(page, "settings");
+    await openPhonesPage(page);
+  },
+  "a settings topic page": async (page) => {
+    await pressTab(page, "settings");
+    await openTopic(page, "security");
+  },
+};
+
+async function disconnectByServer(page, name) {
+  await LINKED_PAGES[name](page);
+  const before = await where(page);
+  await page.evaluate(async (unlinked) => {
+    window.__answers.link_status = unlinked;
+    await window.__emit("account-unlinked");
+  }, UNLINKED);
+  await page.waitForFunction(() => window.__shown("#unlinked-modal"));
+  const during = { state: await where(page), bar: await bar(page) };
+  check(
+    before.screen !== "main" && during.state.screen === "main" && !during.bar.drawn,
+    `a disconnect by the server on ${name} moves to the codes and says so`,
+    { before, during }
+  );
+
+  await press(page, "#unlinked-ok");
+  const after = { notice: await shown(page, "#unlinked-modal"), state: await where(page), bar: await bar(page) };
+  check(!after.notice && after.state.screen === "main" && marks(after.bar, "codes"), "closing the notice leaves the Codes tab marked", after);
+
+  await pressTab(page, "settings");
+  const root = { state: await where(page), controls: await visibleControls(page) };
+  check(onPage(root.state, "root") && same(root.controls, ROOT_WITHOUT_ACCOUNT), "Settings then opens on the root without an account", root);
+}
+
+async function measureEnd(page, screen) {
+  await transitionsEnd(page);
+  return page.evaluate((s) => {
+    const scroller = document.querySelector(`#screen-${s} .page-scroll`);
+    const control = [...scroller.querySelectorAll("button, input, select, textarea")].filter((el) => el.getClientRects().length > 0).pop();
+    const visiblePart = control.closest(".switch") || control;
+    const barTop = document.getElementById("bottom-nav").getBoundingClientRect().top;
+    const describe = (el) => (el ? el.id || el.className || el.tagName : null);
+
+    scroller.scrollTop = scroller.scrollHeight;
+    const end = visiblePart.getBoundingClientRect();
+    const hit = document.elementFromPoint(end.left + end.width / 2, end.top + end.height / 2);
+    const contentBottom = Math.max(
+      ...[...scroller.querySelectorAll("*")].filter((el) => el.getClientRects().length > 0).map((el) => el.getBoundingClientRect().bottom)
+    );
+
+    document.activeElement.blur();
+    scroller.scrollTop = 0;
+    const startBottom = visiblePart.getBoundingClientRect().bottom;
+    control.focus();
+    const focused = visiblePart.getBoundingClientRect();
+    return {
+      control: describe(control),
+      barTop,
+      endBottom: end.bottom,
+      contentBottom,
+      hit: describe(hit),
+      hitsControl: visiblePart.contains(hit),
+      startsUnderBar: startBottom > barTop,
+      hasFocus: document.activeElement === control,
+      focusTop: focused.top - scroller.getBoundingClientRect().top,
+      focusBottom: focused.bottom,
+    };
+  }, screen);
+}
+
+async function checkEnd(page, screen, control, label) {
+  const end = await measureEnd(page, screen);
+  check(
+    (!control || end.control === control) && end.endBottom <= end.barTop && end.contentBottom <= end.barTop && end.hitsControl,
+    `${label}: the last control ends above the bar and takes the click`,
+    end
+  );
+  check(end.hasFocus && end.focusTop >= 0 && end.focusBottom <= end.barTop, `${label}: the last control is above the bar when it gets the focus`, end);
+  return end;
+}
+
+const WINDOW_HEIGHTS = [680, 640];
+
+async function endOfPagesWithAccount(page) {
+  await pressTab(page, "settings");
+  for (const height of WINDOW_HEIGHTS) {
+    await resizeWindow(page, height);
+    await checkEnd(page, "settings", "disconnect-btn", `the root at ${height}`);
+    for (const name of TOPIC_NAMES) {
+      await openTopic(page, name);
+      await checkEnd(page, "settings", TOPICS[name].controls[TOPICS[name].controls.length - 1], `the ${name} page at ${height}`);
+      await press(page, "#settings-back");
+    }
+    await openPhonesPage(page);
+    await changePhoneWithoutSaving(page);
+    const phones = await checkEnd(page, "phones", null, `the phones page with an unsaved change at ${height}`);
+    const save = await page.evaluate((s) => document.activeElement.matches(s), PHONE_SAVE_BUTTON);
+    check(save && phones.startsUnderBar, `the save button at ${height} starts under the bar, so the page has to scroll to it`, { save, phones });
+    await press(page, "#phones-back");
+  }
+}
+
+async function endOfRootWithoutAccount(page) {
+  await pressTab(page, "settings");
+  for (const height of WINDOW_HEIGHTS) {
+    await resizeWindow(page, height);
+    const end = await measureEnd(page, "settings");
+    const row = await focused(page);
+    check(
+      row === "topic:about" && end.endBottom <= end.barTop && end.contentBottom <= end.barTop && end.hitsControl,
+      `the root without an account at ${height}: the last control ends above the bar and takes the click`,
+      { row, end }
+    );
+    check(
+      end.hasFocus && end.focusTop >= 0 && end.focusBottom <= end.barTop,
+      `the root without an account at ${height}: the last control is above the bar when it gets the focus`,
+      end
+    );
+  }
+}
+
 const SCENARIOS = [
   ["root with an account", { lang: "he", linked: true }, rootWithAccount],
   ["topic pages", { lang: "he", linked: true }, topicPages],
@@ -677,6 +1291,25 @@ const SCENARIOS = [
   ["password answer after leaving the page", { lang: "en", linked: false }, passwordAnswerAfterLeaving],
   ["file windows in Hebrew", { lang: "he", linked: false }, fileWindows("he")],
   ["file windows in English", { lang: "en", linked: false }, fileWindows("en")],
+  ["bar with an account", { lang: "he", linked: true, codes: true }, barWithAccount],
+  ["bar without an account", { lang: "en", linked: false }, barWithoutAccount],
+  ["Settings tab", { lang: "en", linked: true }, settingsTab],
+  ["found update and the Settings tab", { lang: "he", linked: true }, foundUpdateStays],
+  ["root groups", { lang: "en", linked: true }, rootGroups],
+  ["phones page", { lang: "he", linked: true, codes: true }, phonesPage],
+  ["phones page with an unsaved change", { lang: "en", linked: true, codes: true }, phonesEscape],
+  ["Account tab without an account", { lang: "he", linked: false }, accountTabWithoutAccount],
+  ["bar under a dialog", { lang: "en", linked: true }, barUnderDialogs],
+  ["disconnect from Settings", { lang: "he", linked: true }, disconnectFromSettings],
+  ["disconnect from the account page", { lang: "en", linked: true }, disconnectFromAccount],
+  ["disconnect from the phones page", { lang: "en", linked: true, codes: true }, disconnectFromPhones],
+  ...Object.keys(LINKED_PAGES).map((name) => [
+    `disconnect by the server on ${name}`,
+    { lang: "en", linked: true, codes: true },
+    (page) => disconnectByServer(page, name),
+  ]),
+  ["end of the pages with an account", { lang: "he", linked: true, codes: true }, endOfPagesWithAccount],
+  ["end of the root without an account", { lang: "en", linked: false }, endOfRootWithoutAccount],
 ];
 
 async function run() {

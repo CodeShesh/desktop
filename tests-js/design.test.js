@@ -39,6 +39,8 @@ const UNLOCK_LABEL = { he: "כניסה", en: "Unlock" };
 const LEAST_AIR_BESIDE_CONNECT = 8;
 const HALF_A_PIXEL = 0.5;
 const SMALLEST_WINDOW = { width: 420, height: 640 };
+const NARROW_PAGE = { width: 200, height: 680 };
+const HEADER_SIDE_PADDING = 16;
 const MAX_TAB_STOPS = 30;
 
 const LOCAL = { folder_ids: [], collection_ids: [], is_shared: false, logo: "generic", period: 30, digits: 6, algorithm: "SHA1" };
@@ -57,7 +59,21 @@ const LIST_DATA = {
   organization_name: "Acme",
 };
 const WITHOUT_ACCOUNT = { link_status: { linked: false } };
+const SERVER_URL = "https://account.example.test";
 const HEADERS_WITH_ACCOUNT = new Map();
+const HEADERS_WITHOUT_ACCOUNT = new Map();
+
+function linkedAccount(state) {
+  return {
+    linked: true,
+    email: "dana@example.com",
+    language: null,
+    server_url: SERVER_URL,
+    last_sync_at: CLOCK_START_SECONDS - 70,
+    needs_reauth: false,
+    ...state,
+  };
+}
 const SYNCED_LOCAL_AND_ORGANIZATION_CODES = {
   list_data: {
     ...LIST_DATA,
@@ -90,14 +106,7 @@ function answersFor(vault, changed) {
     autolock_get: { minutes: 5 },
     codes_now: codesNow(21),
     list_data: LIST_DATA,
-    link_status: {
-      linked: true,
-      email: "dana@example.com",
-      language: null,
-      server_url: "https://account.example.test",
-      last_sync_at: CLOCK_START_SECONDS - 70,
-      needs_reauth: false,
-    },
+    link_status: linkedAccount(),
     analytics_carry_over: true,
     analytics_enabled: false,
     app_runtime_info: { app_version: "0.3.1", os_version: "Windows 11" },
@@ -144,6 +153,29 @@ const SCREENS = [
     verify: verifyConnectButton,
   },
   {
+    name: "codes without an account on a narrow page",
+    answers: WITHOUT_ACCOUNT,
+    viewport: NARROW_PAGE,
+    ready: "#header-connect",
+    drawnLine: TAB_BAR_LINE,
+    verify: verifyNarrowHeaderWithoutAccount,
+  },
+  {
+    name: "codes without a server connection on a narrow page",
+    answers: { link_status: linkedAccount({ offline: true }) },
+    viewport: NARROW_PAGE,
+    ready: ".code-card [data-code]",
+    drawnLine: TAB_BAR_LINE,
+    verify: verifyNarrowHeaderWithAccount,
+  },
+  {
+    name: "codes when the account must reconnect",
+    answers: { link_status: linkedAccount({ needs_reauth: true }) },
+    ready: ".code-card [data-code]",
+    drawnLine: TAB_BAR_LINE,
+    verify: verifyReconnect,
+  },
+  {
     name: "selection",
     open: () => window.__csInternals.enterSelectMode("c2"),
     ready: "#bulk-bar",
@@ -157,6 +189,7 @@ const SCREENS = [
     open: () => openSettings(),
     ready: "#settings-topics",
     surfaces: { "#settings-topics": "surface" },
+    drawnLine: TAB_BAR_LINE,
     verify: (page, context) => verifyRowHairline(page, context, "#settings-topics .row:nth-of-type(2)", 60),
   },
   {
@@ -167,6 +200,7 @@ const SCREENS = [
     },
     ready: "#change-pw-open",
     surfaces: { '[data-page="security"] .group': "surface" },
+    drawnLine: TAB_BAR_LINE,
     verify: (page, context) => verifyRowHairline(page, context, "#change-pw-open ~ .row", 16),
   },
   {
@@ -203,6 +237,7 @@ const SCREENS = [
     ready: "#confirm-yes",
     surfaces: { "#confirm-modal .dialog": "sheet" },
     drawnLine: TAB_BAR_LINE,
+    verify: verifyNoTabBarUnderDialog,
   },
   {
     name: "delete question for synced, local and organization codes",
@@ -269,8 +304,14 @@ async function openScreen(page, port, screen, combo) {
       localStorage.setItem("cs_lang", lang);
       localStorage.setItem("cs_theme", theme);
       window.__answers = answers;
+      window.__calls = [];
       window.__TAURI__ = {
-        core: { invoke: async (cmd) => (cmd in window.__answers ? window.__answers[cmd] : null) },
+        core: {
+          invoke: async (cmd) => {
+            window.__calls.push(cmd);
+            return cmd in window.__answers ? window.__answers[cmd] : null;
+          },
+        },
         window: {},
         event: { listen: async () => () => {} },
       };
@@ -441,12 +482,36 @@ async function verifyAddSheet(page, context) {
   await checkInlineStart(page, context, "#choose-cancel", "the sheet's Cancel");
 }
 
+async function checkToastAboveTabBar(page, label) {
+  const edges = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const toast = document.getElementById("toast");
+        toast.textContent = "0";
+        toast.classList.add("show");
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const toastBottom = toast.getBoundingClientRect().bottom;
+            toast.classList.remove("show");
+            resolve({ toastBottom, barTop: document.getElementById("bottom-nav").getBoundingClientRect().top });
+          })
+        );
+      })
+  );
+  check(edges.barTop > 0 && edges.toastBottom <= edges.barTop, `${label}: a message at the bottom shows above the tab bar`, edges);
+}
+
 async function verifyCodes(page, context) {
   const { label, lang, theme } = context;
   const header = await readHeader(page);
   HEADERS_WITH_ACCOUNT.set(`${lang} ${theme}`, header);
-  check(!header.connectShown, `${label}: with an account the header has no connect button`, header.connectShown);
+  check(
+    !header.connectShown && header.iconButtons === 0 && header.afterBrand.length === 0,
+    `${label}: with an account the header ends after the name and status, with no connect button and no icon button`,
+    header
+  );
   await checkInlineStart(page, context, "#fab-add", "the add button");
+  await checkToastAboveTabBar(page, label);
   checkHairline(await readHairline(page, ".code-card", "::after"), context, "code rows", 68);
   await checkDigits(page, context, ".code-card [data-code]", CREDENTIALS.length);
 
@@ -468,6 +533,34 @@ async function verifyCodes(page, context) {
     `${label}: the rings follow the clock`,
     after
   );
+
+  const syncsBefore = await page.evaluate(() => window.__calls.filter((cmd) => cmd === "sync_now").length);
+  await page.click("#sync-chip");
+  const synced = await page
+    .waitForFunction((n) => window.__calls.filter((cmd) => cmd === "sync_now").length > n, { timeout: WAIT_MS }, syncsBefore)
+    .then(() => true, () => false);
+  check(synced, `${label}: the status line in the header starts a sync`, syncsBefore);
+}
+
+async function verifyReconnect(page, { label }) {
+  await page.click("#sync-chip");
+  const opened = await page
+    .waitForFunction(() => window.currentScreen === "connect", { timeout: WAIT_MS })
+    .then(() => true, () => false);
+  const server = await page.evaluate(() => document.getElementById("connect-server").value);
+  check(
+    opened && server === SERVER_URL,
+    `${label}: the status line in the header starts the reconnect to the account's server`,
+    { opened, server }
+  );
+}
+
+async function verifyNoTabBarUnderDialog(page, { label }) {
+  const bar = await page.evaluate(() => {
+    const nav = document.getElementById("bottom-nav");
+    return { present: !nav.classList.contains("hidden"), drawn: nav.checkVisibility({ visibilityProperty: true }) };
+  });
+  check(bar.present && !bar.drawn, `${label}: the tab bar is not drawn under the dialog`, bar);
 }
 
 function readHeader(page) {
@@ -479,10 +572,23 @@ function readHeader(page) {
     const shown = (selector) => [...document.querySelectorAll(selector)].filter((el) => el.checkVisibility());
     const inlineStart = (box) => (getComputedStyle(document.documentElement).direction === "rtl" ? box.right : box.left);
     const logo = edges(document.querySelector(".topbar-logo"));
-    const name = edges(document.querySelector(".topbar-name"));
+    const nameElement = document.querySelector(".topbar-name");
+    const name = edges(nameElement);
     const status = edges(shown(".topbar .sync-line")[0]);
+    const topbar = document.querySelector(".topbar");
+    const box = edges(topbar);
     return {
-      height: document.querySelector(".topbar").getBoundingClientRect().height,
+      height: box.height,
+      box,
+      logo,
+      nameCutWithEllipsis:
+        nameElement.scrollWidth > nameElement.clientWidth && getComputedStyle(nameElement).textOverflow === "ellipsis",
+      insideHeader: shown(".topbar *").every((el) => {
+        const part = el.getBoundingClientRect();
+        return part.left >= box.left && part.right <= box.right && part.top >= box.top && part.bottom <= box.bottom;
+      }),
+      iconButtons: shown(".topbar .icon-btn").length,
+      afterBrand: shown(".topbar > :not(.topbar-brand)").map((el) => el.id || el.className),
       brandBlock: [
         logo.left, logo.right, logo.top, logo.bottom,
         inlineStart(name), name.top, name.bottom,
@@ -490,8 +596,6 @@ function readHeader(page) {
       ],
       nameAndStatus: edges(document.querySelector(".topbar-id")),
       connectShown: document.getElementById("header-connect").checkVisibility(),
-      icons: shown(".topbar-actions .icon-btn").map(edges),
-      iconDrawings: shown(".topbar-actions .icon-btn .ic").map(edges),
     };
   });
 }
@@ -500,9 +604,12 @@ function readConnectButton(page) {
   return page.evaluate(() => {
     const button = document.getElementById("header-connect");
     const style = getComputedStyle(button);
-    const { left, right, top, bottom, height } = button.getBoundingClientRect();
+    const { left, right, top, bottom, height, width } = button.getBoundingClientRect();
+    const header = document.querySelector(".topbar").getBoundingClientRect();
+    const rtl = getComputedStyle(document.documentElement).direction === "rtl";
     return {
-      box: { left, right, top, bottom, height },
+      box: { left, right, top, bottom, height, width },
+      toHeaderEnd: rtl ? left - header.left : header.right - right,
       insideStatusLine: !!button.closest(".sync-line"),
       label: button.textContent,
       catalogLabel: t("sync.connect"),
@@ -547,24 +654,26 @@ async function verifyConnectButton(page, context) {
   );
   check(one.background === TOKENS[theme].accent, `${label}: the connect button is filled with the accent colour`, one.background);
   check(one.label !== "" && one.label === one.catalogLabel, `${label}: the connect button carries its catalog text`, one);
+  await checkToastAboveTabBar(page, label);
 
   const header = await readHeader(page);
+  HEADERS_WITHOUT_ACCOUNT.set(`${lang} ${theme}`, { height: header.height, connectWidth: one.box.width });
   const middle = (box) => (box.top + box.bottom) / 2;
   const apart = (a, b) => Math.max(a.left - b.right, b.left - a.right);
-  const nearest = (boxes) => Math.min(...boxes.map((box) => apart(one.box, box)));
   check(
-    header.icons.length > 0 && header.icons.every((icon) => Math.abs(middle(icon) - middle(one.box)) < HALF_A_PIXEL),
-    `${label}: the connect button is centred on the height of the header icons`,
-    { button: one.box, icons: header.icons }
+    Math.abs(middle(header.box) - middle(one.box)) < HALF_A_PIXEL && Math.abs(middle(header.logo) - middle(one.box)) < HALF_A_PIXEL,
+    `${label}: the connect button is centred on the height of the header and of the logo`,
+    { button: one.box, header: header.box, logo: header.logo }
   );
-  const air = { toBrand: apart(one.box, header.nameAndStatus), toIconDrawing: nearest(header.iconDrawings), toIconButton: nearest(header.icons) };
+  const place = { toBrand: apart(one.box, header.nameAndStatus), toHeaderEnd: one.toHeaderEnd, afterBrand: header.afterBrand };
   check(
     !one.insideStatusLine &&
-      Math.abs(air.toBrand - air.toIconDrawing) < HALF_A_PIXEL &&
-      air.toBrand >= LEAST_AIR_BESIDE_CONNECT &&
-      air.toIconButton >= 0,
-    `${label}: the connect button sits in the middle between the brand block and the icons`,
-    air
+      header.iconButtons === 0 &&
+      place.afterBrand.join() === "header-connect" &&
+      Math.abs(place.toHeaderEnd - HEADER_SIDE_PADDING) < HALF_A_PIXEL &&
+      place.toBrand >= LEAST_AIR_BESIDE_CONNECT,
+    `${label}: the connect button sits alone at the end of the header line, with no icon button beside it`,
+    place
   );
   const withAccount = HEADERS_WITH_ACCOUNT.get(`${lang} ${theme}`);
   check(
@@ -583,6 +692,43 @@ async function verifyConnectButton(page, context) {
     reached && ring.focused && ring.outline === "2px solid" && ring.reach > 0 && ring.cutBy.length === 0,
     `${label}: the keyboard reaches the connect button and its focus ring shows whole`,
     ring
+  );
+}
+
+async function verifyNarrowHeaderWithoutAccount(page, { label, lang, theme }) {
+  const header = await readHeader(page);
+  const button = await readConnectButton(page);
+  const atFullWidth = HEADERS_WITHOUT_ACCOUNT.get(`${lang} ${theme}`);
+  check(
+    !!atFullWidth && header.height === atFullWidth.height && header.insideHeader,
+    `${label}: the header stays one line and nothing leaves it`,
+    { header, atFullWidth }
+  );
+  check(
+    !!atFullWidth && button.box.width === atFullWidth.connectWidth && button.box.height === 32 && button.label === button.catalogLabel,
+    `${label}: the connect button keeps its size and its whole text`,
+    { button, atFullWidth }
+  );
+  check(header.nameCutWithEllipsis, `${label}: the app name gives way with an ellipsis`, header);
+}
+
+async function verifyNarrowHeaderWithAccount(page, { label, lang, theme }) {
+  const header = await readHeader(page);
+  const atFullWidth = HEADERS_WITH_ACCOUNT.get(`${lang} ${theme}`);
+  const status = await page.evaluate(() => ({
+    state: document.getElementById("sync-chip").getAttribute("data-state"),
+    text: document.getElementById("sync-chip-label").textContent,
+    expected: t("sync.offline"),
+  }));
+  check(
+    status.state === "offline" && status.text === status.expected,
+    `${label}: the status line carries its longest text`,
+    status
+  );
+  check(
+    !!atFullWidth && header.height === atFullWidth.height && header.insideHeader && header.afterBrand.length === 0,
+    `${label}: the header stays one line and nothing leaves it`,
+    { header, atFullWidth }
   );
 }
 

@@ -159,6 +159,7 @@
     "folderEmpty": "No codes in this folder",
     "limitReached": "You've reached your plan's code limit ({max}). To add a new code, delete one you no longer use or upgrade your plan on the Code Shesh website.",
     "selectMode": "Select multiple",
+    "selectHint": "To select this code: right click, press the context menu key, or press Shift+F10",
     "orgBadge": "Organization code",
     "orgBadgeTooltip": "This code belongs to the organization and was shared with you. You can use it everywhere, and you cannot rename or delete it.",
     "orgBadgeTooltipNamed": "This code belongs to {org} and was shared with you. You can use it everywhere, and you cannot rename or delete it.",
@@ -531,7 +532,8 @@
   "nav": {
     "codes": "Codes",
     "phones": "Phones",
-    "account": "Account"
+    "account": "Account",
+    "settings": "Settings"
   },
   "phones": {
     "title": "Phones",
@@ -558,7 +560,7 @@
     "revealShow": "Verify & reveal",
     "revealCountdown": "Closing in {s} seconds...",
     "setPinTitle": "Set voice PIN",
-    "newPinLabel": "New PIN code (up to 12 digits):",
+    "newPinLabel": "New PIN code (4 to 12 digits):",
     "pinPassword": "Account password to verify:",
     "pinRequired": "PIN code is required",
     "passwordRequired": "Password is required"
