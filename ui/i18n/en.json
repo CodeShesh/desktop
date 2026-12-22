@@ -6,7 +6,7 @@
     "open": "Open",
     "lock": "Lock",
     "sync": "Sync now",
-    "quit": "Quit",
+    "quit": "Exit",
     "tooltip": "Code Shesh",
     "hidToTray": "Code Shesh keeps running in the system tray"
   },

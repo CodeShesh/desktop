@@ -172,7 +172,7 @@ pub fn run() {
             // Without this fallback the tray has no Quit item until the webview boots.
             let default_menu = match (
                 MenuItemBuilder::with_id("tray_open", "Open").build(app),
-                MenuItemBuilder::with_id("tray_quit", "Quit").build(app),
+                MenuItemBuilder::with_id("tray_quit", "Exit").build(app),
             ) {
                 (Ok(open_i), Ok(quit_i)) => MenuBuilder::new(app)
                     .item(&open_i)
