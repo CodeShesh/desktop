@@ -350,11 +350,7 @@ async function crowdedRow({ page }) {
       box.left < value.right - slack && box.right > value.left + slack &&
       box.top < value.bottom - slack && box.bottom > value.top + slack);
     const widthOf = (part) => Math.round(sub.querySelector(part).getBoundingClientRect().width);
-    const markerText = sub.querySelector(".code-rejected span");
     return {
-      marker: markerText.textContent,
-      markerInCatalog: t("credential.rejectedBadge"),
-      markerCut: markerText.scrollWidth > markerText.clientWidth,
       lang: document.documentElement.lang,
       info: [info.left, info.right].map(Math.round),
       value: [value.left, value.right].map(Math.round),
@@ -366,15 +362,12 @@ async function crowdedRow({ page }) {
   const tagsShow = hasSelected(state, "wiki") && layout.widths.org > 0 && layout.widths.rejected > 0;
   check(tagsShow && layout.outside.length === 0, `both tags and the account stay inside the text column (${layout.lang})`, layout);
   check(tagsShow && layout.overDigits.length === 0, `no tag covers the digits (${layout.lang})`, layout);
-  check(
-    layout.marker !== "" && layout.marker === layout.markerInCatalog && !layout.markerCut,
-    `the sync error marker reads whole beside the organization tag (${layout.lang})`,
-    layout
-  );
+  const marker = await readMarker(page, "wiki");
+  check(readsWhole(marker), `the sync error marker reads whole beside the organization tag (${layout.lang})`, marker);
 }
 
-async function markerAlone({ page }) {
-  const marker = await page.evaluate(async (sel, slack) => {
+function readMarker(page, id) {
+  return page.evaluate(async (sel, slack) => {
     await document.fonts.ready;
     const card = document.querySelector(sel);
     const info = card.querySelector(".code-info").getBoundingClientRect();
@@ -385,15 +378,20 @@ async function markerAlone({ page }) {
       lang: document.documentElement.lang,
       text: text.textContent,
       inCatalog: t("credential.rejectedBadge"),
+      shown: text.checkVisibility({ visibilityProperty: true }) && text.getBoundingClientRect().width > 0,
       cut: text.scrollWidth > text.clientWidth,
       inside: box.left >= info.left - slack && box.right <= info.right + slack,
     };
-  }, row("bank"), SUBPIXEL);
-  check(
-    marker.text !== "" && marker.text === marker.inCatalog && !marker.cut && marker.inside,
-    `the sync error marker reads whole on a code without an account (${marker.lang})`,
-    marker
-  );
+  }, row(id), SUBPIXEL);
+}
+
+function readsWhole(marker) {
+  return marker.text !== "" && marker.text === marker.inCatalog && marker.shown && !marker.cut && marker.inside;
+}
+
+async function markerAlone({ page }) {
+  const marker = await readMarker(page, "bank");
+  check(readsWhole(marker), `the sync error marker reads whole on a code without an account (${marker.lang})`, marker);
 }
 
 function sentencesOf(text) {
