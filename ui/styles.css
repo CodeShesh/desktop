@@ -735,7 +735,6 @@ body.is-selecting .codes-list { padding-bottom: calc(var(--tabbar) + 88px); }
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  max-width: 60%;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--atext);
@@ -743,7 +742,7 @@ body.is-selecting .codes-list { padding-bottom: calc(var(--tabbar) + 88px); }
   flex: 0 1 auto;
   min-width: 0;
 }
-.code-sub:has(.code-rejected) > .code-org { max-width: calc(50% - 8px); }
+.code-org { max-width: 60%; }
 .code-rejected { color: var(--urgent); flex-shrink: 0; }
 .code-org .ic,
 .code-rejected .ic { font-size: 12px; }

@@ -373,6 +373,29 @@ async function crowdedRow({ page }) {
   );
 }
 
+async function markerAlone({ page }) {
+  const marker = await page.evaluate(async (sel, slack) => {
+    await document.fonts.ready;
+    const card = document.querySelector(sel);
+    const info = card.querySelector(".code-info").getBoundingClientRect();
+    const tag = card.querySelector(".code-rejected");
+    const text = tag.querySelector("span");
+    const box = tag.getBoundingClientRect();
+    return {
+      lang: document.documentElement.lang,
+      text: text.textContent,
+      inCatalog: t("credential.rejectedBadge"),
+      cut: text.scrollWidth > text.clientWidth,
+      inside: box.left >= info.left - slack && box.right <= info.right + slack,
+    };
+  }, row("bank"), SUBPIXEL);
+  check(
+    marker.text !== "" && marker.text === marker.inCatalog && !marker.cut && marker.inside,
+    `the sync error marker reads whole on a code without an account (${marker.lang})`,
+    marker
+  );
+}
+
 function sentencesOf(text) {
   return (text || "").split(/(?<=[.?])\s+/);
 }
@@ -427,6 +450,11 @@ const pageErrors = [];
 async function openApp(browser, port, options) {
   const vault = demoVault();
   for (const c of vault.credentials) Object.assign(c, (options.changedCodes || {})[c.id]);
+  for (const code of vault.codes) {
+    if (!(options.eightDigits || []).includes(code.id)) continue;
+    code.code += code.code.slice(0, 2);
+    code.next_code += code.next_code.slice(0, 2);
+  }
   const page = await browser.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));
   await page.setViewport({ width: 420, height: 680, deviceScaleFactor: 1, hasTouch: !!options.touch });
@@ -1155,6 +1183,10 @@ const scenarios = [
   },
   { name: "crowded organization code in Hebrew", lang: "he", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
   { name: "crowded organization code in English", lang: "en", changedCodes: { wiki: CROWDED_CODE }, run: crowdedRow },
+  { name: "crowded organization code with eight digits in Hebrew", lang: "he", changedCodes: { wiki: CROWDED_CODE }, eightDigits: ["wiki"], run: crowdedRow },
+  { name: "crowded organization code with eight digits in English", lang: "en", changedCodes: { wiki: CROWDED_CODE }, eightDigits: ["wiki"], run: crowdedRow },
+  { name: "sync error on a code without an account in Hebrew", lang: "he", changedCodes: { bank: { account: "" } }, run: markerAlone },
+  { name: "sync error on a code without an account in English", lang: "en", changedCodes: { bank: { account: "" } }, run: markerAlone },
   {
     name: "countdown for a screen reader",
     run: async ({ page, codes }) => {

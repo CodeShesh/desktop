@@ -203,7 +203,7 @@ const SCREENS = [
     drawnLine: TAB_BAR_LINE,
   },
   {
-    name: "longest delete question",
+    name: "delete question for synced, local and organization codes",
     answers: SYNCED_LOCAL_AND_ORGANIZATION_CODES,
     viewport: SMALLEST_WINDOW,
     open: () => {
@@ -568,7 +568,7 @@ async function verifyDeleteQuestion(page, { label }) {
     const confirm = document.getElementById("confirm-yes");
     return {
       text: message.textContent,
-      longest: tCount("codes.bulk.deleteConfirmMixed", 2) + " " + tCount("codes.bulk.deleteOrgKept", 2),
+      expected: tCount("codes.bulk.deleteConfirmMixed", 2) + " " + tCount("codes.bulk.deleteOrgKept", 2),
       window: [innerWidth, innerHeight],
       dialog: within(dialog),
       buttons: [cancel, confirm].every((b) => within(b) && reachable(b)),
@@ -576,7 +576,7 @@ async function verifyDeleteQuestion(page, { label }) {
       messageAboveButtons: message.getBoundingClientRect().bottom <= cancel.getBoundingClientRect().top,
     };
   });
-  check(fit.text === fit.longest, `${label}: the question is the longest one the app asks`, fit);
+  check(fit.text === fit.expected, `${label}: the question has the four sentences for synced and other codes and the organization sentence`, fit);
   check(
     fit.dialog && fit.buttons && fit.cut === 0 && fit.messageAboveButtons,
     `${label}: the whole question and both buttons fit in the smallest window`,
