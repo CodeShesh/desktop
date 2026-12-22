@@ -56,7 +56,7 @@ function applyLanguage() {
   renderPills();
   renderCodes();
   renderSyncChip();
-  renderSettingsFooter();
+  renderSettingsTexts();
   applyOrgPolicy();
   renderExportFormat();
   updateStrength();
@@ -3875,73 +3875,49 @@ function setLimitBar(prefix, used, max) {
 
 let statusInfo = { portable: false, data_dir: "" };
 
-let openSettingsSectionName = null;
+const SETTINGS_PAGES = {
+  root: { title: "settings.title", parent: null },
+  data: { title: "settings.secData", parent: "root" },
+  security: { title: "settings.security", parent: "root" },
+  display: { title: "settings.secDisplay", parent: "root" },
+  general: { title: "settings.secGeneral", parent: "root" },
+  updates: { title: "updates.title", parent: "root" },
+  about: { title: "settings.secAbout", parent: "root" },
+  password: { title: "settings.changePassword", parent: "security" },
+};
 
-function settingsSectionEl(name) {
-  const acc = $("settings-accordion");
-  return acc ? acc.querySelector('.acc-item[data-section="' + name + '"]') : null;
-}
+let settingsPage = "root";
 
-function openSettingsSection(name, opts) {
-  const acc = $("settings-accordion");
-  if (!acc) return;
-  const instant = !!(opts && opts.instant);
-  acc.querySelectorAll(".acc-item").forEach((item) => {
-    const panel = item.querySelector(".acc-panel");
-    const head = item.querySelector(".acc-head");
-    const isTarget = item.getAttribute("data-section") === name;
-    if (isTarget) {
-      item.classList.add("open");
-      head.setAttribute("aria-expanded", "true");
-      if (instant) {
-        panel.style.transition = "none";
-        panel.style.maxHeight = "none";
-        requestAnimationFrame(() => { panel.style.transition = ""; });
-      } else {
-        panel.style.maxHeight = panel.scrollHeight + "px";
-        const done = () => { if (item.classList.contains("open")) panel.style.maxHeight = "none"; };
-        panel.addEventListener("transitionend", done, { once: true });
-        setTimeout(done, 400);
-      }
-    } else if (item.classList.contains("open")) {
-      item.classList.remove("open");
-      head.setAttribute("aria-expanded", "false");
-      panel.style.maxHeight = panel.scrollHeight + "px";
-      // Without this reflow the panel snaps shut instead of animating.
-      void panel.offsetHeight;
-      panel.style.maxHeight = "0px";
-    } else {
-      head.setAttribute("aria-expanded", "false");
-      panel.style.maxHeight = "0px";
-    }
+function openSettingsPage(name) {
+  const from = settingsPage;
+  if (from === "password" && name !== "password") resetChangePwForm();
+  settingsPage = name;
+  document.querySelectorAll("#screen-settings .settings-page").forEach((page) => {
+    page.classList.toggle("hidden", page.getAttribute("data-page") !== name);
   });
-  openSettingsSectionName = name;
+  renderSettingsTexts();
+  $("settings-scroll").scrollTop = 0;
+  if (from === name || currentScreen !== "settings") return;
+  const returnedFrom = SETTINGS_PAGES[from].parent === name
+    ? document.querySelector(from === "password" ? "#change-pw-open" : '#settings-topics [data-topic="' + from + '"]')
+    : null;
+  if (returnedFrom) returnedFrom.focus();
+  else if (name === "password") $("cp-current").focus();
+  else $("settings-back").focus();
 }
 
-function closeSettingsSections() {
-  openSettingsSection(null);
+function settingsBack() {
+  const parent = SETTINGS_PAGES[settingsPage].parent;
+  if (parent) openSettingsPage(parent);
+  else showScreen("main");
 }
 
-function toggleSettingsSection(name) {
-  if (openSettingsSectionName === name) closeSettingsSections();
-  else openSettingsSection(name);
-}
-
-function refreshOpenSettingsSection() {
-  if (!openSettingsSectionName) return;
-  const item = settingsSectionEl(openSettingsSectionName);
-  if (!item) return;
-  const panel = item.querySelector(".acc-panel");
-  if (panel) panel.style.maxHeight = "none";
-}
-
-function wireSettingsAccordion() {
-  const acc = $("settings-accordion");
-  if (!acc) return;
-  acc.querySelectorAll(".acc-head").forEach((head) => {
-    const item = head.closest(".acc-item");
-    head.addEventListener("click", () => toggleSettingsSection(item.getAttribute("data-section")));
-  });
+function renderSettingsTexts() {
+  const page = SETTINGS_PAGES[settingsPage];
+  $("settings-title").textContent = t(page.title);
+  $("settings-back-label").textContent = page.parent ? t(SETTINGS_PAGES[page.parent].title) : "";
+  $("storage-mode").textContent = statusInfo.portable ? t("settings.portable") : t("settings.installed");
+  renderSettingsFooter();
 }
 
 function renderSettingsFooter() {
@@ -3991,9 +3967,7 @@ function openSettings() {
       .catch(() => {});
   }
   $("crash-toggle").checked = window.CrashReporter ? window.CrashReporter.isEnabled() : true;
-  $("storage-mode").textContent = statusInfo.portable ? t("settings.portable") : t("settings.installed");
   $("data-path").textContent = statusInfo.data_dir;
-  renderSettingsFooter();
   $("install-id-value").textContent = installId();
   resolveInstallId()
     .then((id) => { $("install-id-value").textContent = id; })
@@ -4001,17 +3975,16 @@ function openSettings() {
   $("update-autocheck-toggle").checked = updateAutoCheck;
   $("update-beta-toggle").checked = updateChannel === "beta";
   resetUpdateUi();
-  collapseChangePw();
+  resetChangePwForm();
   renderAccountSettings();
+  openSettingsPage("root");
   showScreen("settings");
-  openSettingsSection(null, { instant: true });
 }
 
 function resetUpdateUi() {
   if (updateBusy) return;
   const status = $("update-status");
-  status.classList.add("hidden");
-  status.className = "settings-sublabel hidden";
+  status.className = "update-status hidden";
   status.textContent = "";
   $("update-available-panel").classList.add("hidden");
   $("update-progress").classList.add("hidden");
@@ -4027,7 +4000,7 @@ function resetUpdateUi() {
 function setUpdateStatus(text, state) {
   const el = $("update-status");
   el.textContent = text;
-  el.className = "settings-sublabel is-" + state;
+  el.className = "update-status is-" + state;
 }
 
 const UPDATE_NOTES_SURFACES = {
@@ -4063,7 +4036,6 @@ function setUpdateNotes(surface, notes) {
 function setUpdateNotesOpen(surface, open) {
   $(surface.scope).classList.toggle("is-notes-open", open);
   $(surface.toggle).setAttribute("aria-expanded", open ? "true" : "false");
-  if (surface === UPDATE_NOTES_SURFACES.panel) revealUpdatesSection();
 }
 
 function toggleUpdateNotes(surface) {
@@ -4075,7 +4047,7 @@ function collapseUpdateNotes() {
   Object.keys(UPDATE_NOTES_SURFACES).forEach((key) => {
     const surface = UPDATE_NOTES_SURFACES[key];
     const el = $(surface.scope);
-    if (el && !el.classList.contains("hidden") && el.classList.contains("is-notes-open")) {
+    if (el.getClientRects().length && el.classList.contains("is-notes-open")) {
       setUpdateNotesOpen(surface, false);
       closed = true;
     }
@@ -4094,13 +4066,11 @@ function showUpdateAvailable(info) {
   $("update-available-title").textContent = t("updates.availableVersion", { version: info.version || "" });
   setUpdateNotes(UPDATE_NOTES_SURFACES.panel, info.notes);
   $("update-available-panel").classList.remove("hidden");
-  revealUpdatesSection();
+  revealUpdatesPage();
 }
 
-function revealUpdatesSection() {
-  if (currentScreen !== "settings") return;
-  if (openSettingsSectionName !== "updates") openSettingsSection("updates");
-  else refreshOpenSettingsSection();
+function revealUpdatesPage() {
+  if (currentScreen === "settings" && settingsPage !== "updates") openSettingsPage("updates");
 }
 
 async function updateTelemetry(args) {
@@ -4270,8 +4240,7 @@ function renderUpdateProgress(payload) {
       bannerBar.style.width = pct + "%";
     }
   }
-  setUpdateStatus(text, "checking");
-  revealUpdatesSection();
+  $("update-status").classList.add("hidden");
 }
 
 function setUpdateButtonsBusy(busy) {
@@ -4288,6 +4257,7 @@ async function installUpdate() {
   setUpdateButtonsBusy(true);
   hideError("forced-error");
   $("update-available-panel").classList.add("hidden");
+  revealUpdatesPage();
   renderUpdateProgress({ phase: "download", downloaded: 0, total: 0 });
   try {
     await invoke("install_update", await updateTelemetry({ channel: updateChannel, lang: LANG }));
@@ -4327,41 +4297,22 @@ function renderLanguageSelect() {
 
 function renderAccountSettings() {
   const linked = linkState.linked;
-  const synced = linkState.last_sync_at
-    ? t("sync.syncedAgo", { time: relativeTime(linkState.last_sync_at) })
-    : t("sync.notSynced");
-  const user = $("settings-user");
-  if (user) {
-    user.classList.toggle("hidden", !linked);
-    if (linked) {
-      $("settings-user-email").textContent = linkState.email || "";
-      $("settings-user-sub").textContent = synced;
-    }
-  }
-  const local = $("settings-local");
-  if (local) local.classList.toggle("hidden", linked);
+  $("settings-user").classList.toggle("hidden", !linked);
+  $("settings-local").classList.toggle("hidden", linked);
+  $("disconnect-btn").classList.toggle("hidden", !linked);
+  if (!linked) return;
+  const email = linkState.email || "";
+  $("settings-user-email").textContent = email;
+  $("settings-user-initial").textContent = email.trim().charAt(0).toUpperCase();
 }
 
-function collapseChangePw() {
-  $("change-pw-form").classList.add("hidden");
-  $("change-pw-open").classList.remove("hidden");
+function resetChangePwForm() {
   $("cp-current").value = "";
   $("cp-new").value = "";
   $("cp-confirm").value = "";
   hideError("cp-error");
   $("cp-success").classList.add("hidden");
   updateChangePwStrength();
-  refreshOpenSettingsSection();
-}
-
-function expandChangePw() {
-  $("change-pw-open").classList.add("hidden");
-  $("change-pw-form").classList.remove("hidden");
-  hideError("cp-error");
-  $("cp-success").classList.add("hidden");
-  updateChangePwStrength();
-  refreshOpenSettingsSection();
-  $("cp-current").focus();
 }
 
 async function doChangePassword(e) {
@@ -5102,14 +5053,16 @@ function wire() {
     } catch (err) { toast(te(String(err))); }
   });
 
-  $("settings-back").addEventListener("click", () => showScreen("main"));
+  $("settings-back").addEventListener("click", settingsBack);
+  document.querySelectorAll("#settings-topics [data-topic]").forEach((row) => {
+    row.addEventListener("click", () => openSettingsPage(row.getAttribute("data-topic")));
+  });
   $("install-id-row").addEventListener("click", async () => {
     if (await clipboardWrite(installId())) toast(t("settings.installIdCopied"));
   });
   $("change-pw-form").addEventListener("submit", doChangePassword);
   $("cp-new").addEventListener("input", updateChangePwStrength);
-  $("change-pw-open").addEventListener("click", expandChangePw);
-  $("change-pw-cancel").addEventListener("click", collapseChangePw);
+  $("change-pw-open").addEventListener("click", () => openSettingsPage("password"));
 
   $("update-check-btn").addEventListener("click", () => runUpdateCheck("manual"));
   $("update-now-btn").addEventListener("click", installUpdate);
@@ -5360,7 +5313,6 @@ function wire() {
     window.CrashReporter && window.CrashReporter.setEnabled(e.target.checked);
   });
 
-  wireSettingsAccordion();
   wireFolderPillScroll();
   wireCodeDropdownReposition();
   wireGlobalKeys();
@@ -5439,7 +5391,8 @@ function wireGlobalKeys() {
         confirmCb = null;
         return;
       }
-      if (currentScreen === "edit" || currentScreen === "settings") showScreen("main");
+      if (currentScreen === "settings") settingsBack();
+      else if (currentScreen === "edit") showScreen("main");
       return;
     }
     const tag = (e.target.tagName || "").toLowerCase();
@@ -5551,8 +5504,8 @@ window.__csInternals = {
   shouldCheckUpdatesNow,
   syncRequestDecision,
   requestSync,
-  openSettingsSection,
-  toggleSettingsSection,
+  openSettingsPage,
+  settingsBack,
   positionCodeDropdown,
   updatePillFades,
   scrollActivePillIntoView,
@@ -5604,7 +5557,7 @@ window.__csInternals = {
       activeFolder, activeCollection, orgCollectionsHidden,
       orgGroupings: orgGroupings().map((c) => c.id),
       lang: LANG, vaultUnlocked, lastSyncAt, syncing, syncQueued,
-      openSection: openSettingsSectionName, selectMode, selectedIds: [...selectedIds], bulkPhones,
+      settingsPage, selectMode, selectedIds: [...selectedIds], bulkPhones,
       editingId, selectedLogo, selectedFolderIds: [...selectedFolderIds],
       logoShown, logoMatches: logoMatches.length, logoGridRenderMs: window.__csLogoGridRenderMs,
       assocChecked: { ...assocChecked },
