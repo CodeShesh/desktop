@@ -25,7 +25,7 @@ function text(lang, key, values) {
 }
 
 function randomSecret() {
-  return [...crypto.randomBytes(16)].map((byte) => BASE32[byte % BASE32.length]).join("");
+  return Array.from({ length: 16 }, () => BASE32[crypto.randomInt(BASE32.length)]).join("");
 }
 
 async function openApp(context, port, lang) {
