@@ -497,7 +497,6 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function tileLetters(label) {
   const words = String(label || "")
     .replace(/\p{Bidi_Control}/gu, "")
-    .trim()
     .split(/\s+/)
     .filter(Boolean)
     .map((word) => Array.from(GRAPHEMES.segment(word), (part) => part.segment));

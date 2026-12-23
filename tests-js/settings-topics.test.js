@@ -606,14 +606,13 @@ async function foundUpdates(page) {
     manual
   );
 
-  const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.getAttribute("data-topic"));
   const foundInBackground = async (version) => {
-    const before = { state: await where(page), focus: await focused() };
+    const before = { state: await where(page), focus: await focused(page) };
     await checkInBackground(page, version);
     return {
       before,
       state: await where(page),
-      focus: await focused(),
+      focus: await focused(page),
       panelTitle: await textOf(page, "#update-available-title"),
       banner: await shown(page, "#update-banner"),
       bannerText: await textOf(page, "#update-banner-text"),
@@ -1435,7 +1434,7 @@ async function pointerClick(page, selector) {
           requestAnimationFrame(() => {
             const box = target.getBoundingClientRect();
             const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-            resolve(target.isConnected && place() === first && !!top && target.contains(top));
+            resolve(target.isConnected && place() === first && target.contains(top));
           })
         );
       }),
