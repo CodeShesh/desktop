@@ -185,6 +185,8 @@ const SCREENS = [
     verify: verifyUnlockLabel,
   },
   { name: "first run", vault: { exists: false, unlocked: false }, ready: "#firstrun-account" },
+  { name: "create vault", open: () => openCreate(false), ready: "#create-submit" },
+  { name: "connect", answers: WITHOUT_ACCOUNT, open: () => openConnect("main"), ready: "#connect-idle" },
   {
     name: "codes",
     ready: ".code-card [data-code]",
