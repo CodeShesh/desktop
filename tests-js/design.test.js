@@ -97,6 +97,50 @@ function codesNow(secondsRemaining) {
   }));
 }
 
+const TILES = [
+  { id: "three-words", label: "Blue Harbor Bank", letters: "BH" },
+  { id: "two-words", label: "Northwind Mail", letters: "NM" },
+  { id: "wide-letters", label: "Willow Market", letters: "WM" },
+  { id: "letter-and-emoji", label: "Willow \u{1F680}Rocket", letters: "W\u{1F680}" },
+  { id: "two-emoji", label: "\u{1F680}Rocket \u{1F33B}Garden", letters: "\u{1F680}\u{1F33B}" },
+  { id: "hebrew-and-latin", label: "מאגר Cloud", letters: "מC" },
+];
+const CODES_WITHOUT_A_LOGO = {
+  list_data: {
+    ...LIST_DATA,
+    credentials: TILES.map(({ id, label }) => ({ ...LOCAL, id, server_id: id, label, account: "dana@example.com" })),
+  },
+  codes_now: codesNow(21).map((code, i) => ({ ...code, id: TILES[i].id })),
+};
+const LIST_TILE = { title: "a codes list tile", fontSize: "14px", holdsTwoEmoji: true };
+const PREVIEW_TILE = { title: "the edit form preview", fontSize: "16px", holdsTwoEmoji: true };
+const QUICK_SEARCH_TILE = { title: "a quick search tile", fontSize: "14px", holdsTwoEmoji: false };
+const MOST_OFF_CENTRE = 1;
+
+const FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+const TILE_NAMES = [
+  { title: "a name of three words", name: "Blue Harbor Bank", letters: "BH" },
+  { title: "a name of two words", name: "Atlas Cloud", letters: "AC" },
+  { title: "a name of one word", name: "Northwind", letters: "NO" },
+  { title: "a name of one character", name: "Q", letters: "Q" },
+  { title: "an empty name", name: "", letters: "?" },
+  { title: "a name of spaces only", name: "   ", letters: "?" },
+  { title: "a name with leading and doubled spaces", name: "  Blue   Harbor", letters: "BH" },
+  { title: "a Hebrew name of two words", name: "בנק הנמל", letters: "בה" },
+  { title: "a Hebrew name of one word", name: "מאגר", letters: "מא" },
+  { title: "a lower case name", name: "atlas cloud", letters: "AC" },
+  { title: "a name that starts with an emoji", name: "\u{1F680} Harbor", letters: "\u{1F680}H" },
+  { title: "a joined family emoji as a word", name: `${FAMILY} Harbor`, letters: `${FAMILY}H` },
+  { title: "a letter with a combining mark", name: "e\u0301toile", letters: "E\u0301T" },
+  { title: "a known brand without a bundled icon", name: "Microsoft 365", letters: "M3" },
+  { title: "a chosen logo that is not bundled", logo: "invented-harbor", name: "Blue Harbor", letters: "BH" },
+  { title: "a right-to-left mark before each word", name: "\u200FBlue \u200FHarbor", letters: "BH" },
+];
+const TILE_BRANDS = [
+  { title: "a chosen bundled logo", logo: "github", name: "Atlas Cloud", icon: "assets/brands/github.svg" },
+  { title: "a name that matches a brand", logo: "generic", name: "GitHub", icon: "assets/brands/github.svg" },
+];
+
 function answersFor(vault, changed) {
   const lastSeen = new Date((CLOCK_START_SECONDS - 60) * 1000).toISOString();
   return {
@@ -260,6 +304,21 @@ const SCREENS = [
     ready: ".pal-row [data-code]",
     surfaces: { ".palette": "surface" },
     verify: verifyQuickSearch,
+  },
+  {
+    name: "codes without a logo",
+    answers: CODES_WITHOUT_A_LOGO,
+    ready: ".code-card [data-code]",
+    drawnLine: TAB_BAR_LINE,
+    verify: verifyListAndPreviewTiles,
+  },
+  {
+    name: "quick search for codes without a logo",
+    file: "palette.html",
+    answers: CODES_WITHOUT_A_LOGO,
+    viewport: { width: 500, height: 372 },
+    ready: ".pal-row [data-code]",
+    verify: verifyQuickSearchTiles,
   },
 ];
 
@@ -785,6 +844,143 @@ async function verifyQuickSearch(page, context) {
   check(ringsShow(after, at(11)) && ringsRedrawn(before, after), `${label}: the rings follow the seconds`, after);
 }
 
+function waitTwoFrames(page) {
+  return page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+function readTile(page, selector) {
+  return page.evaluate((sel) => {
+    const edges = (measured) => {
+      const { left, right, top, bottom } = measured.getBoundingClientRect();
+      return { left, right, top, bottom };
+    };
+    const tile = document.querySelector(sel);
+    const span = tile.querySelector(".brand-initial");
+    const style = getComputedStyle(span);
+    const graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(span.textContent)];
+    return {
+      letters: span.textContent,
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      tile: edges(tile),
+      span: edges(span),
+      drawn: graphemes.map(({ segment, index }) => {
+        const range = document.createRange();
+        range.setStart(span.firstChild, index);
+        range.setEnd(span.firstChild, index + segment.length);
+        return edges(range);
+      }),
+    };
+  }, selector);
+}
+
+function lettersInsideTile({ tile, span }) {
+  return span.left >= tile.left && span.right <= tile.right && span.top >= tile.top && span.bottom <= tile.bottom;
+}
+
+function lettersOnOneCentredLine({ tile, span, drawn }) {
+  const middle = (box) => (box.left + box.right) / 2;
+  return (
+    drawn.length === 2 && drawn[0].top === drawn[1].top && Math.abs(middle(span) - middle(tile)) <= MOST_OFF_CENTRE
+  );
+}
+
+function checkTiles({ label }, { title, fontSize, holdsTwoEmoji }, tiles) {
+  check(
+    TILES.every(({ id, letters }) => tiles[id].letters === letters),
+    `${label}: ${title} without a logo shows two letters of the name`,
+    TILES.map(({ id, letters }) => ({ expected: letters, shown: tiles[id].letters }))
+  );
+  check(
+    Object.values(tiles).every((tile) => tile.fontSize === fontSize && tile.fontWeight === "700"),
+    `${label}: the letters in ${title} are ${fontSize} bold`,
+    tiles
+  );
+  check(lettersInsideTile(tiles["wide-letters"]), `${label}: the letters WM stay inside ${title}`, tiles["wide-letters"]);
+  check(
+    lettersInsideTile(tiles["letter-and-emoji"]),
+    `${label}: a capital with an emoji stays inside ${title}`,
+    tiles["letter-and-emoji"]
+  );
+  if (holdsTwoEmoji) {
+    check(lettersInsideTile(tiles["two-emoji"]), `${label}: two emoji stay inside ${title}`, tiles["two-emoji"]);
+  }
+  check(
+    lettersOnOneCentredLine(tiles["two-emoji"]),
+    `${label}: two emoji are on one line in the middle of ${title}`,
+    tiles["two-emoji"]
+  );
+  const [latin, emoji] = tiles["letter-and-emoji"].drawn;
+  check(
+    !!emoji && latin.right <= emoji.left + HALF_A_PIXEL,
+    `${label}: in ${title} a Latin letter is drawn to the left of the emoji that follows it`,
+    { latin, emoji }
+  );
+  const [hebrewLetter, latinLetter] = tiles["hebrew-and-latin"].drawn;
+  check(
+    !!latinLetter && hebrewLetter.left >= latinLetter.right - HALF_A_PIXEL,
+    `${label}: in ${title} a Hebrew letter is drawn to the right of the Latin letter that follows it`,
+    { hebrewLetter, latinLetter }
+  );
+}
+
+async function readRowTiles(page, rowSelector) {
+  const tiles = {};
+  for (const { id } of TILES) tiles[id] = await readTile(page, `${rowSelector}[data-id="${id}"] .code-logo`);
+  return tiles;
+}
+
+async function verifyListAndPreviewTiles(page, context) {
+  checkTiles(context, LIST_TILE, await readRowTiles(page, ".code-card"));
+
+  const previews = {};
+  for (const { id } of TILES) {
+    await page.evaluate((code) => openEdit(code), id);
+    await waitTwoFrames(page);
+    previews[id] = await readTile(page, "#logo-preview");
+  }
+  checkTiles(context, PREVIEW_TILE, previews);
+}
+
+async function verifyQuickSearchTiles(page, context) {
+  checkTiles(context, QUICK_SEARCH_TILE, await readRowTiles(page, ".pal-row"));
+}
+
+function drawTile(page, logo, name) {
+  return page.evaluate(
+    (chosen, label) => {
+      const holder = document.createElement("template");
+      holder.innerHTML = window.Brands.brandLogoInner(chosen, label);
+      const span = holder.content.querySelector("span.brand-initial");
+      const image = holder.content.querySelector("img.brand-img");
+      return {
+        letters: span && span.textContent,
+        icon: image && image.getAttribute("src"),
+        bundled: window.Brands.BUNDLED_BRANDS.includes(chosen),
+      };
+    },
+    logo,
+    name
+  );
+}
+
+async function checkTileNames(browser, port) {
+  const page = await browser.newPage();
+  try {
+    await openScreen(page, port, SCREENS.find((screen) => screen.name === "codes"), COMBOS[0]);
+    for (const { title, logo = "generic", name, letters } of TILE_NAMES) {
+      const drawn = await drawTile(page, logo, name);
+      check(drawn.letters === letters && !drawn.icon && !drawn.bundled, `tile letters: ${title} gives "${letters}"`, drawn);
+    }
+    for (const { title, logo, name, icon } of TILE_BRANDS) {
+      const drawn = await drawTile(page, logo, name);
+      check(drawn.icon === icon && drawn.letters === null, `tile icon: ${title} shows the brand's icon`, drawn);
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkScreen(browser, port, screen, combo, visits) {
   const label = `${combo.lang} ${combo.theme}, ${screen.name}`;
   const context = { ...combo, label };
@@ -838,6 +1034,7 @@ async function run() {
         await checkScreen(browser, server.address().port, screen, combo, visits);
       }
     }
+    await checkTileNames(browser, server.address().port);
   } finally {
     if (browser) await browser.close();
     server.close();

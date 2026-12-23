@@ -39,6 +39,38 @@ const LAST_PHONE = PHONES[PHONES.length - 1].id;
 const PHONE_LIST_BUTTON = `[data-toggle-dropdown="${LAST_PHONE}"]`;
 const PHONE_SAVE_BUTTON = `[data-save-credentials="${LAST_PHONE}"]`;
 
+const CHIP_CODES = [
+  { id: "bank", label: "Cedar Bank", account: "savings@cedar.test" },
+  { id: "mail-home", label: "Harbor Mail", account: "home@example.com" },
+  { id: "mail-work", label: "Harbor Mail", account: "work@example.com" },
+  { id: "bare", label: "Quiet Notes", account: "" },
+  {
+    id: "long-account",
+    label: "Maple Cloud",
+    account: "regional.equipment.lending.coordination.office.for.the.northern.and.eastern.branches@equipment-lending.example.com",
+  },
+  {
+    id: "long-name",
+    label: "Northern Lights Community Cooperative Savings, Equipment Lending and Neighbourhood Workshop Association",
+    account: "desk@lights.test",
+  },
+  { id: "marked", label: 'Rowan "Pay" & <b>Sons</b>', account: '"front" & <desk>@rowan.invalid' },
+].map((code) => ({ ...code, server_id: "server-" + code.id, folder_ids: [], collection_ids: [], is_shared: false }));
+const BANK_CODE = "server-bank";
+const FIRST_CARD = {
+  id: "phone-first",
+  codes: ["server-mail-work", "server-bare", "server-mail-home", "server-long-account", "server-long-name", "server-marked"],
+};
+const SECOND_CARD = { id: "phone-second", codes: ["server-bare", BANK_CODE] };
+const CHIP_PHONES = [FIRST_CARD, SECOND_CARD].map(({ id, codes }, i) => ({
+  id,
+  phone_e164: "+97250000001" + (i + 1),
+  is_primary: i === 0,
+  is_verified: true,
+  has_pin: true,
+  totp_credential_ids: codes.join(","),
+}));
+
 const TABS = ["codes", "account", "settings"];
 
 const TOPICS = {
@@ -96,6 +128,7 @@ async function openApp(context, port, options) {
     window.__dialogs = [];
     window.__listeners = {};
     window.__held = {};
+    window.__errors = {};
     window.__answers = {
       vault_status: { exists: true, unlocked: true, portable: false, data_dir: o.dataDir },
       install_id: o.installId,
@@ -134,6 +167,7 @@ async function openApp(context, port, options) {
         invoke: async (cmd, args) => {
           window.__calls.push({ cmd, args });
           if (window.__held[cmd]) return window.__held[cmd].promise;
+          if (window.__errors[cmd]) throw window.__errors[cmd];
           return cmd in window.__answers ? window.__answers[cmd] : null;
         },
       },
@@ -160,8 +194,8 @@ async function openApp(context, port, options) {
     policy: POLICY,
     preview: PREVIEW,
     account: ACCOUNT,
-    codes: options.codes ? CODES : [],
-    phones: PHONES,
+    codes: options.chips ? CHIP_CODES : options.codes ? CODES : [],
+    phones: options.chips ? CHIP_PHONES : PHONES,
   });
 
   await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: "networkidle0" });
@@ -432,7 +466,7 @@ async function rootWithoutAccount(page) {
   check(
     same(row, {
       account: false,
-      label: text("en", "firstrun.local"),
+      label: text("en", "settings.localOnlyTitle"),
       desc: text("en", "settings.localOnlyDesc"),
       connect: text("en", "settings.connectAccount"),
     }),
@@ -452,6 +486,94 @@ async function rootWithoutAccount(page) {
   check(locks === 1, "the lock row locks the vault", locks);
   const locked = await bar(page);
   check(!locked.drawn, "the bar is not drawn on the unlock screen", locked);
+}
+
+function readWarningTile(page) {
+  return page.evaluate(() => {
+    const shapes = (root) => [...root.querySelectorAll("svg > *")].map((el) => [el.tagName, el.getAttribute("d")]);
+    const glyph = document.createElement("template");
+    glyph.innerHTML = REJECTED_GLYPH;
+    const tile = document.querySelector("#settings-local .row-tile");
+    return {
+      drawn: window.__shown("#settings-local .row-tile svg"),
+      hidden: tile.getAttribute("aria-hidden"),
+      shapes: shapes(tile),
+      triangle: shapes(glyph.content),
+    };
+  });
+}
+
+async function readWarningColours(page, theme) {
+  await page.evaluate((name) => setThemeSetting(name), theme);
+  await page.waitForFunction((name) => document.documentElement.getAttribute("data-theme") === name, {}, theme);
+  await transitionsEnd(page);
+  return page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.transition = "none";
+    probe.style.color = "var(--warn)";
+    probe.style.backgroundColor = "var(--wsoft)";
+    document.body.append(probe);
+    const { color: warn, backgroundColor: wsoft } = getComputedStyle(probe);
+    const tile = document.querySelector("#settings-local .row-tile");
+    const colours = {
+      icon: getComputedStyle(tile.querySelector("svg")).color,
+      background: getComputedStyle(tile).backgroundColor,
+      warn,
+      wsoft,
+    };
+    probe.remove();
+    return colours;
+  });
+}
+
+function localOnlyWarning(lang) {
+  return async (page) => {
+    await pressTab(page, "settings");
+    const texts = {
+      title: await textOf(page, "#settings-local .row-label"),
+      body: await textOf(page, "#settings-local .row-desc"),
+      action: await textOf(page, "#connect-account-btn"),
+    };
+    const expected = {
+      title: text(lang, "settings.localOnlyTitle"),
+      body: text(lang, "settings.localOnlyDesc"),
+      action: text(lang, "settings.connectAccount"),
+    };
+    check(
+      Object.values(expected).every(Boolean) && same(texts, expected) && (await shown(page, "#settings-local")),
+      `without an account the warning has its ${lang} title, body and action from the catalog`,
+      { texts, expected }
+    );
+
+    const tile = await readWarningTile(page);
+    check(
+      tile.drawn && tile.triangle.length === 2 && same(tile.shapes, tile.triangle),
+      `the ${lang} warning shows the triangle that marks a sync problem in the codes list`,
+      tile
+    );
+    check(tile.hidden === "true", `the ${lang} warning hides its tile from screen readers`, tile.hidden);
+
+    const colours = {};
+    for (const theme of ["light", "dark"]) {
+      colours[theme] = await readWarningColours(page, theme);
+      const { icon, background, warn, wsoft } = colours[theme];
+      check(icon === warn, `the ${lang} warning icon has the warning colour in the ${theme} theme`, colours[theme]);
+      check(background === wsoft, `the ${lang} warning tile has the soft warning background in the ${theme} theme`, colours[theme]);
+    }
+    check(
+      colours.light.icon !== colours.dark.icon && colours.light.background !== colours.dark.background,
+      `the ${lang} warning changes its colours with the theme`,
+      colours
+    );
+
+    await page.evaluate(() => showScreen("firstrun"));
+    const choice = { drawn: await shown(page, "#firstrun-local"), text: await textOf(page, "#firstrun-local") };
+    check(
+      choice.drawn && choice.text === text(lang, "firstrun.local"),
+      `the first run screen keeps its own ${lang} text for the use on this computer only`,
+      choice
+    );
+  };
 }
 
 async function foundUpdates(page) {
@@ -1048,6 +1170,416 @@ async function phonesEscape(page) {
   );
 }
 
+function readChips(page, phoneId) {
+  return page.evaluate((id) => {
+    const card = document.querySelector(`[data-toggle-all="${id}"]`).closest(".group");
+    return [...card.querySelectorAll(".assoc-tag")].map((chip) => {
+      const label = chip.querySelector(".assoc-tag-label");
+      const account = chip.querySelector(".assoc-tag-account");
+      const remove = chip.querySelector("button.tag-remove");
+      return {
+        position: chip.querySelector(".tag-position").textContent,
+        label: label.textContent,
+        account: account && account.textContent,
+        accountUnderLabel: account && account.getBoundingClientRect().top >= label.getBoundingClientRect().bottom,
+        removeName: remove.getAttribute("aria-label"),
+        removeTitle: remove.getAttribute("title"),
+      };
+    });
+  }, phoneId);
+}
+
+function measureChip(page, phoneId, codeId, textSelector) {
+  return page.evaluate((phone, code, selector) => {
+    const box = (el) => {
+      const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+      return { left, right, top, bottom, width, height };
+    };
+    const remove = document.querySelector(`[data-remove-cred="${code}"][data-phone-id="${phone}"]`);
+    const chip = remove.closest(".assoc-tag");
+    const cut = chip.querySelector(selector);
+    return {
+      windowWidth: window.innerWidth,
+      card: box(chip.closest(".group")),
+      chip: box(chip),
+      remove: box(remove),
+      text: box(cut),
+      scrollWidth: cut.scrollWidth,
+      clientWidth: cut.clientWidth,
+    };
+  }, phoneId, codeId, textSelector);
+}
+
+function isInside(inner, outer) {
+  return inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom;
+}
+
+function expectedChips(lang, codeIds) {
+  return codeIds.map((codeId, i) => {
+    const { label, account } = CHIP_CODES.find((code) => code.server_id === codeId);
+    const removeText = text(lang, "phones.removeCode").split("{name}").join(account ? `${label} (${account})` : label);
+    return {
+      position: String(i + 1),
+      label,
+      account: account || null,
+      accountUnderLabel: account ? true : null,
+      removeName: removeText,
+      removeTitle: removeText,
+    };
+  });
+}
+
+function phoneChips(lang) {
+  return async (page) => {
+    await pressTab(page, "settings");
+    await openPhonesPage(page);
+    await transitionsEnd(page);
+
+    for (const [card, name] of [[FIRST_CARD, "first"], [SECOND_CARD, "second"]]) {
+      const chips = await readChips(page, card.id);
+      const expected = expectedChips(lang, card.codes);
+      const pick = (list, keys) => list.map((chip) => keys.map((key) => chip[key]));
+      const content = ["position", "label", "account", "accountUnderLabel"];
+      const removal = ["removeName", "removeTitle"];
+      check(
+        same(pick(chips, content), pick(expected, content)),
+        `the chips of the ${name} phone in ${lang} show their number, the service and the account under it, or the service alone`,
+        pick(chips, content)
+      );
+      check(
+        same(pick(chips, removal), pick(expected, removal)),
+        `the remove buttons of the ${name} phone in ${lang} are named by the service and the account of their chip`,
+        { shown: pick(chips, removal), expected: pick(expected, removal) }
+      );
+      const assign = await textOf(page, `[data-toggle-dropdown="${card.id}"]`);
+      check(assign === text(lang, "phones.addCode"), `the assign button of the ${name} phone has its ${lang} text from the catalog`, assign);
+    }
+
+    for (const [codeId, selector, name] of [
+      ["server-long-account", ".assoc-tag-account", "a long account"],
+      ["server-long-name", ".assoc-tag-label", "a long service name"],
+    ]) {
+      const size = await measureChip(page, FIRST_CARD.id, codeId, selector);
+      check(
+        size.windowWidth === 420 && size.chip.width <= size.card.width && isInside(size.chip, size.card),
+        `the chip with ${name} in ${lang} stays inside its card`,
+        size
+      );
+      check(
+        size.clientWidth > 0 && size.scrollWidth > size.clientWidth && isInside(size.text, size.chip),
+        `${name} in ${lang} is cut inside its chip`,
+        size
+      );
+      check(
+        size.remove.width === 20 && size.remove.height === 20 && isInside(size.remove, size.card),
+        `the remove button of the chip with ${name} in ${lang} keeps its size inside the card`,
+        size
+      );
+    }
+  };
+}
+
+function readCard(page, { id }) {
+  return page.evaluate((phoneId) => {
+    const drawn = (el) => el.getClientRects().length > 0;
+    const toggle = document.querySelector(`[data-toggle-all="${phoneId}"]`);
+    const card = toggle.closest(".group");
+    return {
+      all: toggle.checked,
+      codes: [...card.querySelectorAll(".assoc-tag")].filter(drawn).map((chip) => chip.querySelector("[data-remove-cred]").dataset.removeCred),
+      save: [...card.querySelectorAll("[data-save-credentials]")].some(drawn),
+    };
+  }, id);
+}
+
+function allCodesCard(save) {
+  return { all: true, codes: [], save };
+}
+
+function listCard(codes, save) {
+  return { all: false, codes, save };
+}
+
+function without(codes, removed) {
+  return codes.filter((code) => code !== removed);
+}
+
+async function flipSwitch(page, card) {
+  await press(page, `[data-toggle-all="${card.id}"]`);
+}
+
+async function removeChip(page, card, codeId) {
+  await press(page, `[data-remove-cred="${codeId}"][data-phone-id="${card.id}"]`);
+}
+
+async function assignCode(page, card, codeId) {
+  await press(page, `[data-toggle-dropdown="${card.id}"]`);
+  await press(page, `[data-add-cred="${codeId}"][data-phone-id="${card.id}"]`);
+}
+
+async function startSave(page, card) {
+  await press(page, `[data-save-credentials="${card.id}"]`);
+}
+
+async function saveCard(page, card) {
+  await startSave(page, card);
+  await page.waitForFunction(() => !document.querySelector(".phone-save-btn:disabled"));
+}
+
+async function holdSave(page, card) {
+  await page.evaluate(() => window.__hold("phone_set_credentials"));
+  await startSave(page, card);
+}
+
+async function answerHeldSave(page) {
+  await page.evaluate(async () => {
+    window.__release("phone_set_credentials", null);
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+}
+
+async function leavePhones(page) {
+  await press(page, "#phones-back");
+}
+
+async function reopenPhones(page) {
+  await leavePhones(page);
+  await openPhonesPage(page);
+}
+
+function sentSaves(page) {
+  return page.evaluate(() => window.__calls.filter((call) => call.cmd === "phone_set_credentials").map((call) => call.args));
+}
+
+async function savesOnlyOnRequest(page) {
+  await pressTab(page, "settings");
+  await openPhonesPage(page);
+  const opened = await readCard(page, FIRST_CARD);
+  check(same(opened, listCard(FIRST_CARD.codes, false)), "a phone without a change has no Save", opened);
+
+  for (const [name, change] of [
+    ["turning the switch on", () => flipSwitch(page, FIRST_CARD)],
+    ["turning the switch off", () => flipSwitch(page, FIRST_CARD)],
+    ["removing a chip", () => removeChip(page, FIRST_CARD, "server-mail-home")],
+    ["assigning a code", () => assignCode(page, FIRST_CARD, BANK_CODE)],
+  ]) {
+    await change();
+    const sent = await sentSaves(page);
+    check(sent.length === 0, `${name} sends nothing before Save`, sent);
+  }
+
+  const edited = [...without(FIRST_CARD.codes, "server-mail-home"), BANK_CODE];
+  const beforeSave = await readCard(page, FIRST_CARD);
+  await saveCard(page, FIRST_CARD);
+  const list = { beforeSave, sent: await sentSaves(page), card: await readCard(page, FIRST_CARD) };
+  check(
+    same(list, { beforeSave: listCard(edited, true), sent: [{ id: FIRST_CARD.id, csv: edited.join(",") }], card: listCard(edited, false) }),
+    "Save sends the list of its phone once, in the order of the chips, and then goes away",
+    list
+  );
+
+  for (const codeId of SECOND_CARD.codes) await removeChip(page, SECOND_CARD, codeId);
+  await saveCard(page, SECOND_CARD);
+  const empty = { sent: (await sentSaves(page)).slice(1), card: await readCard(page, SECOND_CARD) };
+  check(
+    same(empty, { sent: [{ id: SECOND_CARD.id, csv: "" }], card: listCard([], false) }),
+    "Save sends an empty list of its phone once as an empty text",
+    empty
+  );
+
+  await flipSwitch(page, FIRST_CARD);
+  await saveCard(page, FIRST_CARD);
+  const all = { sent: (await sentSaves(page)).slice(2), card: await readCard(page, FIRST_CARD) };
+  check(
+    same(all, { sent: [{ id: FIRST_CARD.id, csv: null }], card: allCodesCard(false) }),
+    "Save with the switch on sends all codes for its phone once",
+    all
+  );
+}
+
+async function switchKeepsChips(page) {
+  await pressTab(page, "settings");
+  await openPhonesPage(page);
+
+  const throughSwitch = async () => {
+    await flipSwitch(page, FIRST_CARD);
+    const on = await readCard(page, FIRST_CARD);
+    await flipSwitch(page, FIRST_CARD);
+    return { on, off: await readCard(page, FIRST_CARD) };
+  };
+
+  const stored = await throughSwitch();
+  check(
+    same(stored, { on: allCodesCard(true), off: listCard(FIRST_CARD.codes, false) }),
+    "the switch hides the chips, and turning it off brings the same chips back in order without a Save",
+    stored
+  );
+
+  const shorter = without(FIRST_CARD.codes, "server-bare");
+  await removeChip(page, FIRST_CARD, "server-bare");
+  const removed = await throughSwitch();
+  check(
+    same(removed, { on: allCodesCard(true), off: listCard(shorter, true) }),
+    "a list with a removed chip comes back edited after the switch, with Save",
+    removed
+  );
+
+  await reopenPhones(page);
+  await assignCode(page, FIRST_CARD, BANK_CODE);
+  const assigned = await throughSwitch();
+  check(
+    same(assigned, { on: allCodesCard(true), off: listCard([...FIRST_CARD.codes, BANK_CODE], true) }),
+    "an assigned code comes back in its place after the switch, with Save",
+    assigned
+  );
+
+  await reopenPhones(page);
+  await flipSwitch(page, FIRST_CARD);
+  await saveCard(page, FIRST_CARD);
+  const savedAll = await readCard(page, FIRST_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  const afterSave = { savedAll, off: await readCard(page, FIRST_CARD) };
+  check(
+    same(afterSave, { savedAll: allCodesCard(false), off: listCard([], true) }),
+    "after all codes are saved, turning the switch off gives an empty list",
+    afterSave
+  );
+
+  await reopenPhones(page);
+  await flipSwitch(page, FIRST_CARD);
+  await flipSwitch(page, SECOND_CARD);
+  await saveCard(page, FIRST_CARD);
+  const secondOn = await readCard(page, SECOND_CARD);
+  await flipSwitch(page, SECOND_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  const apart = { secondOn, second: await readCard(page, SECOND_CARD), first: await readCard(page, FIRST_CARD) };
+  check(
+    same(apart, { secondOn: allCodesCard(true), second: listCard(SECOND_CARD.codes, false), first: listCard([], true) }),
+    "saving all codes for one phone keeps the hidden chips of the other phone",
+    apart
+  );
+}
+
+async function failedAndHeldSaves(page) {
+  await pressTab(page, "settings");
+  await openPhonesPage(page);
+  const shorter = without(FIRST_CARD.codes, "server-long-account");
+  const longer = [...shorter, BANK_CODE];
+
+  await removeChip(page, FIRST_CARD, "server-long-account");
+  await flipSwitch(page, FIRST_CARD);
+  await page.evaluate(() => { window.__errors.phone_set_credentials = "network_error"; });
+  await saveCard(page, FIRST_CARD);
+  await page.waitForFunction((message) => document.getElementById("toast").textContent === message, {}, text("en", "errors.network_error"));
+  const failed = await readCard(page, FIRST_CARD);
+  await page.evaluate(() => { delete window.__errors.phone_set_credentials; });
+  await flipSwitch(page, FIRST_CARD);
+  const afterFailure = { failed, off: await readCard(page, FIRST_CARD) };
+  check(
+    same(afterFailure, { failed: allCodesCard(true), off: listCard(shorter, true) }),
+    "a failed Save leaves the switch on with Save, and turning it off brings back the exact chips",
+    afterFailure
+  );
+
+  await reopenPhones(page);
+  await flipSwitch(page, FIRST_CARD);
+  await holdSave(page, FIRST_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  const offWhileHeld = await readCard(page, FIRST_CARD);
+  await answerHeldSave(page);
+  const allAnswered = { offWhileHeld, answered: await readCard(page, FIRST_CARD) };
+  check(
+    same(allAnswered, { offWhileHeld: listCard(FIRST_CARD.codes, false), answered: listCard(FIRST_CARD.codes, true) }),
+    "a switch turned off while all codes are being saved keeps its chips, and Save shows after the answer",
+    allAnswered
+  );
+
+  await reopenPhones(page);
+  await removeChip(page, FIRST_CARD, "server-long-account");
+  await holdSave(page, FIRST_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  await answerHeldSave(page);
+  const onAfterAnswer = await readCard(page, FIRST_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  const listAnswered = { onAfterAnswer, off: await readCard(page, FIRST_CARD) };
+  check(
+    same(listAnswered, { onAfterAnswer: allCodesCard(true), off: listCard(shorter, false) }),
+    "a switch turned on while a list is being saved still brings the saved chips back",
+    listAnswered
+  );
+
+  for (const [name, save, answer] of [
+    ["while the list is being saved", holdSave, answerHeldSave],
+    ["after the list is saved", saveCard, async () => {}],
+  ]) {
+    await reopenPhones(page);
+    await removeChip(page, FIRST_CARD, "server-long-account");
+    await save(page, FIRST_CARD);
+    await assignCode(page, FIRST_CARD, BANK_CODE);
+    await answer(page);
+    const changed = await readCard(page, FIRST_CARD);
+    await removeChip(page, FIRST_CARD, BANK_CODE);
+    const undone = await readCard(page, FIRST_CARD);
+    check(same(changed, listCard(longer, true)), `a code assigned ${name} is a new change with Save`, changed);
+    check(same(undone, listCard(shorter, false)), `removing the code assigned ${name} returns to the saved list without Save`, undone);
+  }
+}
+
+async function leavingDropsChanges(page) {
+  await pressTab(page, "settings");
+  await openPhonesPage(page);
+
+  await removeChip(page, FIRST_CARD, "server-marked");
+  await flipSwitch(page, FIRST_CARD);
+  const changed = await readCard(page, FIRST_CARD);
+  await reopenPhones(page);
+  const returned = { changed, reopened: await readCard(page, FIRST_CARD), sent: await sentSaves(page) };
+  check(
+    same(returned, { changed: allCodesCard(true), reopened: listCard(FIRST_CARD.codes, false), sent: [] }),
+    "leaving the page drops an unsaved change and shows the stored list again",
+    returned
+  );
+
+  await removeChip(page, FIRST_CARD, "server-marked");
+  await holdSave(page, FIRST_CARD);
+  await reopenPhones(page);
+  await answerHeldSave(page);
+  const lateList = await readCard(page, FIRST_CARD);
+  check(same(lateList, listCard(FIRST_CARD.codes, false)), "a late answer for a list leaves the newly loaded card as it was loaded", lateList);
+
+  await flipSwitch(page, FIRST_CARD);
+  await holdSave(page, FIRST_CARD);
+  await reopenPhones(page);
+  await flipSwitch(page, FIRST_CARD);
+  await answerHeldSave(page);
+  const lateOn = await readCard(page, FIRST_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  const lateAll = { lateOn, off: await readCard(page, FIRST_CARD) };
+  check(
+    same(lateAll, { lateOn: allCodesCard(true), off: listCard(FIRST_CARD.codes, false) }),
+    "a late answer for all codes leaves the hidden chips of the newly loaded card",
+    lateAll
+  );
+
+  await page.evaluate((id) => {
+    window.__answers.phones_list = window.__answers.phones_list.map((phone) => (phone.id === id ? { ...phone, totp_credential_ids: null } : phone));
+  }, FIRST_CARD.id);
+  await reopenPhones(page);
+  await flipSwitch(page, FIRST_CARD);
+  await assignCode(page, FIRST_CARD, BANK_CODE);
+  const assigned = await readCard(page, FIRST_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  await reopenPhones(page);
+  const storedAll = await readCard(page, FIRST_CARD);
+  await flipSwitch(page, FIRST_CARD);
+  const dropped = { assigned, storedAll, off: await readCard(page, FIRST_CARD) };
+  check(
+    same(dropped, { assigned: listCard([BANK_CODE], true), storedAll: allCodesCard(false), off: listCard([], true) }),
+    "chips hidden by the switch are gone after leaving the page",
+    dropped
+  );
+}
+
 async function accountTabWithoutAccount(page) {
   const origins = {
     "the codes": { open: () => pressTab(page, "codes"), returned: (state) => state.screen === "main", tab: "codes" },
@@ -1286,29 +1818,67 @@ async function endOfPagesWithAccount(page) {
   }
 }
 
-async function endOfRootWithoutAccount(page) {
-  await pressTab(page, "settings");
-  for (const height of WINDOW_HEIGHTS) {
-    await resizeWindow(page, height);
-    const end = await measureEnd(page, "settings");
-    const row = await focused(page);
-    check(
-      row === "topic:about" && end.endBottom <= end.barTop && end.contentBottom <= end.barTop && end.hitsControl,
-      `the root without an account at ${height}: the last control ends above the bar and takes the click`,
-      { row, end }
-    );
-    check(
-      end.hasFocus && end.focusTop >= 0 && end.focusBottom <= end.barTop,
-      `the root without an account at ${height}: the last control is above the bar when it gets the focus`,
-      end
-    );
-  }
+async function measureWarningBody(page) {
+  await transitionsEnd(page);
+  return page.evaluate(() => {
+    const scroller = document.getElementById("settings-scroll");
+    scroller.scrollTop = 0;
+    const body = document.querySelector("#settings-local .row-desc");
+    const box = body.getBoundingClientRect();
+    return {
+      scrollTop: scroller.scrollTop,
+      visibleTop: scroller.getBoundingClientRect().top,
+      visibleBottom: Math.min(scroller.getBoundingClientRect().bottom, document.getElementById("bottom-nav").getBoundingClientRect().top),
+      top: box.top,
+      bottom: box.bottom,
+      scrollHeight: body.scrollHeight,
+      clientHeight: body.clientHeight,
+      scrollWidth: body.scrollWidth,
+      clientWidth: body.clientWidth,
+      textOverflow: getComputedStyle(body).textOverflow,
+    };
+  });
+}
+
+function endOfRootWithoutAccount(lang) {
+  return async (page) => {
+    await pressTab(page, "settings");
+    for (const height of WINDOW_HEIGHTS) {
+      await resizeWindow(page, height);
+      const end = await measureEnd(page, "settings");
+      const row = await focused(page);
+      check(
+        row === "topic:about" && end.endBottom <= end.barTop && end.contentBottom <= end.barTop && end.hitsControl,
+        `the ${lang} root without an account at ${height}: the last control ends above the bar and takes the click`,
+        { row, end }
+      );
+      check(
+        end.hasFocus && end.focusTop >= 0 && end.focusBottom <= end.barTop,
+        `the ${lang} root without an account at ${height}: the last control is above the bar when it gets the focus`,
+        end
+      );
+
+      const body = await measureWarningBody(page);
+      check(
+        body.scrollTop === 0 && body.bottom > body.top && body.top >= body.visibleTop && body.bottom <= body.visibleBottom,
+        `the ${lang} root without an account at ${height}: the warning body is in view before any scrolling`,
+        body
+      );
+      check(
+        body.clientHeight > 0 && body.scrollHeight <= body.clientHeight && body.scrollWidth <= body.clientWidth && body.textOverflow !== "ellipsis",
+        `the ${lang} root without an account at ${height}: the warning body is not cut`,
+        body
+      );
+    }
+  };
 }
 
 const SCENARIOS = [
   ["root with an account", { lang: "he", linked: true }, rootWithAccount],
   ["topic pages", { lang: "he", linked: true }, topicPages],
   ["root without an account", { lang: "en", linked: false }, rootWithoutAccount],
+  ["warning without an account in Hebrew", { lang: "he", linked: false }, localOnlyWarning("he")],
+  ["warning without an account in English", { lang: "en", linked: false }, localOnlyWarning("en")],
   ["found updates", { lang: "en", linked: true }, foundUpdates],
   ["install progress", { lang: "he", linked: true }, installProgress],
   ["install from the codes", { lang: "en", linked: true }, installFromCodes],
@@ -1326,6 +1896,12 @@ const SCENARIOS = [
   ["root groups", { lang: "en", linked: true }, rootGroups],
   ["phones page", { lang: "he", linked: true, codes: true }, phonesPage],
   ["phones page with an unsaved change", { lang: "en", linked: true, codes: true }, phonesEscape],
+  ["phone chips in Hebrew", { lang: "he", linked: true, chips: true }, phoneChips("he")],
+  ["phone chips in English", { lang: "en", linked: true, chips: true }, phoneChips("en")],
+  ["phone changes and Save", { lang: "he", linked: true, chips: true }, savesOnlyOnRequest],
+  ["phone switch and its chips", { lang: "en", linked: true, chips: true }, switchKeepsChips],
+  ["phone saves that fail or wait", { lang: "en", linked: true, chips: true }, failedAndHeldSaves],
+  ["leaving the phones page with a change", { lang: "he", linked: true, chips: true }, leavingDropsChanges],
   ["Account tab without an account", { lang: "he", linked: false }, accountTabWithoutAccount],
   ["bar under a dialog", { lang: "en", linked: true }, barUnderDialogs],
   ["disconnect from Settings", { lang: "he", linked: true }, disconnectFromSettings],
@@ -1337,7 +1913,8 @@ const SCENARIOS = [
     (page) => disconnectByServer(page, name),
   ]),
   ["end of the pages with an account", { lang: "he", linked: true, codes: true }, endOfPagesWithAccount],
-  ["end of the root without an account", { lang: "en", linked: false }, endOfRootWithoutAccount],
+  ["end of the root without an account in Hebrew", { lang: "he", linked: false }, endOfRootWithoutAccount("he")],
+  ["end of the root without an account in English", { lang: "en", linked: false }, endOfRootWithoutAccount("en")],
 ];
 
 async function run() {

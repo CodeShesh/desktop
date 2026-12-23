@@ -49,7 +49,13 @@
 - מקש Escape סוגר קודם את החלון הפתוח, ורק אחר כך מנקה את החיפוש.
 - מחיקה של כמה קודים מוחקת בדיוק את הקודים שהופיעו בשאלת האישור.
 - לפני מחיקה של קוד, שאלת האישור מזכירה שהשירות ימשיך לבקש קוד אימות בכניסה, ואומרת מה אפשר לשחזר אחרי המחיקה.
-- במסך הקודים בלי חשבון, ההתחברות לחשבון היא עכשיו כפתור בקצה הכותרת.
+- במסך הקודים בלי חשבון, הסנכרון עם חשבון הוא עכשיו כפתור בקצה הכותרת.
+- בלי חשבון, ההגדרות נפתחות באזהרה שהקודים שמורים רק במחשב הזה ואין להם גיבוי, עם כפתור לסנכרון עם חשבון.
+- המפתח שמקבלים מהשירות נקרא עכשיו בכל המסכים "מפתח הגדרה", והקוד שמקישים בשיחה נקרא "קוד אישי לשיחה".
+- קוד בלי לוגו מציג שתי אותיות מהשם במקום אות אחת, גם בחלון החיפוש המהיר.
+- בדף הטלפונים, הכפתור שמוסיף קוד לטלפון נקרא עכשיו "שיוך קוד".
+- בדף הטלפונים, הפעלה של "כל הקודים" כבר לא מוחקת את הרשימה: כיבוי המתג לפני השמירה מחזיר את הקודים שהיו.
+- שינוי שנעשה בדף הטלפונים בזמן שהשמירה בדרך כבר לא מוצג כאילו נשמר.
 ### en
 - On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 - When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
@@ -64,7 +70,13 @@
 - Escape closes the open window first, and clears the search only after that.
 - Deleting several codes removes exactly the codes that the confirmation asked about.
 - Before a code is deleted, the confirmation reminds you that the service will still ask for a verification code when you sign in, and says what can be restored.
-- On the codes screen without an account, Connect is now a button at the end of the header.
+- On the codes screen without an account, Sync is now a button at the end of the header.
+- Without an account, Settings opens with a warning that your codes are stored only on this computer and have no backup, with a button to sync with an account.
+- The key you get from a service is now called "setup key" on every screen, and the code you enter in a call is called "personal call code".
+- A code without a logo shows two letters of its name instead of one, in the quick search window too.
+- On the phones page, the button that adds a code to a phone is now called "Assign code".
+- On the phones page, turning "All codes" on no longer loses the list: turning the switch off again before saving brings the codes back.
+- A change made on the phones page while a save is on its way is no longer shown as saved.
 
 ## [0.3.0] - 2026-12-20
 ### he

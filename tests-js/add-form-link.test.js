@@ -71,13 +71,13 @@ async function run() {
   await page.waitForFunction(() => !!window.__csInternals, { timeout: 15000 });
 
   await page.evaluate(() => {
-    const code = (id, label) => ({
+    const code = (id, label, logo = null) => ({
       id, label, account: "", algorithm: "SHA1", digits: 6, period: 30,
-      folder_ids: [], collection_ids: [], is_shared: false, logo: null,
+      folder_ids: [], collection_ids: [], is_shared: false, logo,
     });
     window.__csInternals.setState({
       vaultUnlocked: true,
-      credentials: [code("code-a", "First"), code("code-b", "Second")],
+      credentials: [code("code-a", "First"), code("code-b", "Second"), code("code-c", "Third", "invented-harbor")],
       linkState: { linked: false },
     });
     window.__formOf = () => ({
@@ -86,6 +86,7 @@ async function run() {
       account: $("f-account").value,
       secret: $("f-secret").value,
     });
+    window.__previewLetters = () => $("logo-preview").querySelector(".brand-initial")?.textContent ?? null;
     window.__settle = () => new Promise((r) => setTimeout(r, 20));
   });
 
@@ -183,6 +184,37 @@ async function run() {
     saved.updates.length === 0 && saved.saveEnabled,
     "a save whose link finishes reading after another code was opened saves nothing",
     saved
+  );
+
+  const linkPreview = await page.evaluate(async (link) => {
+    openAddForm();
+    const empty = window.__previewLetters();
+    $("f-secret").focus();
+    $("f-secret").value = link;
+    $("f-secret").blur();
+    await window.__settle();
+    return { empty, filled: window.__previewLetters(), label: $("f-label").value };
+  }, LINK);
+  check(
+    linkPreview.empty === "?" && linkPreview.label === "Acme" && linkPreview.filled === "AC",
+    "the logo preview shows the letters of the name that a pasted setup link fills in",
+    linkPreview
+  );
+
+  const typedPreview = await page.evaluate(() => {
+    openEdit("code-c");
+    const shown = [window.__previewLetters()];
+    for (const name of ["B", "Blue", "Blue Harbor"]) {
+      $("f-label").value = name;
+      $("f-label").dispatchEvent(new Event("input", { bubbles: true }));
+      shown.push(window.__previewLetters());
+    }
+    return { shown, bundled: window.Brands.BUNDLED_BRANDS.includes("invented-harbor") };
+  });
+  check(
+    !typedPreview.bundled && typedPreview.shown.join() === "TH,B,BL,BH",
+    "the logo preview of a code whose chosen logo is not bundled follows the name on every input",
+    typedPreview
   );
 
   await browser.close();

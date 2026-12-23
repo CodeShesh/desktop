@@ -1197,6 +1197,7 @@ function fillFormFromLink(link) {
   $("f-algorithm").value = link.algorithm;
   $("f-digits").value = String(link.digits);
   $("f-period").value = String(link.period);
+  renderLogoPreview();
 }
 
 async function fillFormFromTypedLink(text) {
@@ -1231,10 +1232,7 @@ async function applyScannedPayloads(payloads, session) {
     $("f-secret").value = String(payloads[0]).trim();
   }
   hideError("edit-error");
-  if (selectedLogo === "generic") {
-    renderLogoPreview();
-    if (currentScreen === "edit") renderLogoGrid();
-  }
+  if (selectedLogo === "generic" && currentScreen === "edit") renderLogoGrid();
   window.Analytics && window.Analytics.track("qr_scanned");
   return true;
 }
@@ -3211,12 +3209,16 @@ function renderPhones() {
         const tags = ids
           .map((credId, i) => {
             const acct = serverCodeAccount(credId);
+            const label = serverCodeLabel(credId);
+            const removeText = escapeAttr(
+              t("phones.removeCode", { name: acct ? label + " (" + acct + ")" : label })
+            );
             return (
               '<div class="assoc-tag"><span class="tag-position">' +
               (i + 1) +
               '</span><span class="assoc-tag-text">' +
               '<span class="assoc-tag-label">' +
-              escapeHtml(serverCodeLabel(credId)) +
+              escapeHtml(label) +
               "</span>" +
               (acct ? '<span class="assoc-tag-account">' + escapeHtml(acct) + "</span>" : "") +
               '</span><button type="button" class="tag-remove" data-remove-cred="' +
@@ -3224,9 +3226,9 @@ function renderPhones() {
               '" data-phone-id="' +
               escapeAttr(phone.id) +
               '" title="' +
-              escapeAttr(t("common.delete")) +
+              removeText +
               '" aria-label="' +
-              escapeAttr(t("common.delete")) +
+              removeText +
               '"><svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>'
             );
           })
@@ -3481,7 +3483,13 @@ function bindPhoneEvents() {
       const pid = cb.dataset.toggleAll;
       const phone = currentPhones.find((p) => p.id === pid);
       if (phone) {
-        phone.totp_credential_ids = cb.checked ? null : [];
+        if (cb.checked) {
+          phone.heldCredentialIds = phone.totp_credential_ids;
+          phone.totp_credential_ids = null;
+        } else {
+          phone.totp_credential_ids = phone.heldCredentialIds || [];
+          phone.heldCredentialIds = null;
+        }
         renderPhones();
       }
     })
@@ -3502,13 +3510,14 @@ function bindPhoneEvents() {
 async function savePhoneCredentials(phoneId, btn) {
   const phone = currentPhones.find((p) => p.id === phoneId);
   if (!phone) return;
+  const stored = originalPhones.find((p) => p.id === phoneId);
+  const sent = phone.totp_credential_ids ? [...phone.totp_credential_ids] : null;
   btn.disabled = true;
   btn.textContent = t("common.saving");
   try {
-    const csv = phone.totp_credential_ids === null ? null : phone.totp_credential_ids.join(",");
-    await invoke("phone_set_credentials", { id: phoneId, csv });
-    const orig = originalPhones.find((p) => p.id === phoneId);
-    if (orig) orig.totp_credential_ids = phone.totp_credential_ids ? [...phone.totp_credential_ids] : null;
+    await invoke("phone_set_credentials", { id: phoneId, csv: sent === null ? null : sent.join(",") });
+    if (stored) stored.totp_credential_ids = sent;
+    if (sent === null) phone.heldCredentialIds = null;
     requestSync();
   } catch (err) {
     toast(te(String(err)));
@@ -4979,7 +4988,7 @@ function wire() {
   $("logo-search").addEventListener("input", renderLogoGrid);
   wireClearableInput("logo-search", "logo-search-clear", renderLogoGrid);
   wireLogoGridScroll();
-  $("f-label").addEventListener("input", () => { if (selectedLogo === "generic") renderLogoPreview(); });
+  $("f-label").addEventListener("input", renderLogoPreview);
 
   $("folder-search").addEventListener("input", renderFolderOptions);
   $("folder-search").addEventListener("keydown", (e) => {
