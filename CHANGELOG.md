@@ -56,6 +56,9 @@
 - בדף הטלפונים, הכפתור שמוסיף קוד לטלפון נקרא עכשיו "שיוך קוד".
 - בדף הטלפונים, הפעלה של "כל הקודים" כבר לא מוחקת את הרשימה: כיבוי המתג לפני השמירה מחזיר את הקודים שהיו.
 - שינוי שנעשה בדף הטלפונים בזמן שהשמירה בדרך כבר לא מוצג כאילו נשמר.
+- יותר מרווח בין החלק העליון של החלון לבין התוכן, בכל המסכים.
+- שורת הכותרת של החלון מתאימה את עצמה לערכת הנושא שבחרתם: בהירה בערכה הבהירה וכהה בערכה הכהה.
+- פס הגלילה מוצג רק בזמן גלילה, ונעלם זמן קצר אחריה.
 ### en
 - On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 - When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
@@ -77,6 +80,9 @@
 - On the phones page, the button that adds a code to a phone is now called "Assign code".
 - On the phones page, turning "All codes" on no longer loses the list: turning the switch off again before saving brings the codes back.
 - A change made on the phones page while a save is on its way is no longer shown as saved.
+- More room between the top of the window and the content, on every screen.
+- The title bar of the window follows the theme you chose: light in the light theme and dark in the dark theme.
+- The scrollbar shows only while you scroll, and goes away shortly after.
 
 ## [0.3.0] - 2026-12-20
 ### he

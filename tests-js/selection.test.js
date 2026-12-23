@@ -190,7 +190,8 @@ async function centerOf(page, selector) {
     const previous = window.__lastCenter;
     window.__lastCenter = { sel, ...center };
     const still = previous && previous.sel === sel && previous.x === center.x && previous.y === center.y;
-    return still && el.contains(document.elementFromPoint(center.x, center.y)) ? center : false;
+    const moving = document.getAnimations().some((a) => a.playState === "running" && a.effect.target && a.effect.target.contains(el));
+    return still && !moving && el.contains(document.elementFromPoint(center.x, center.y)) ? center : false;
   }, selector);
   return point.jsonValue();
 }

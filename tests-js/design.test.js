@@ -42,6 +42,10 @@ const SMALLEST_WINDOW = { width: 420, height: 640 };
 const NARROW_PAGE = { width: 200, height: 680 };
 const HEADER_SIDE_PADDING = 16;
 const MAX_TAB_STOPS = 30;
+const TOP_INSET = 16;
+const CLEAR = "rgba(0, 0, 0, 0)";
+const WINDOW_THEME = { light: "light", dark: "dark", system: null };
+const SCROLL_LOOKS = [COMBOS[1], COMBOS[2]];
 
 const LOCAL = { folder_ids: [], collection_ids: [], is_shared: false, logo: "generic", period: 30, digits: 6, algorithm: "SHA1" };
 const CREDENTIALS = [
@@ -364,6 +368,7 @@ async function openScreen(page, port, screen, combo) {
       localStorage.setItem("cs_theme", theme);
       window.__answers = answers;
       window.__calls = [];
+      window.__windowThemes = [];
       window.__TAURI__ = {
         core: {
           invoke: async (cmd) => {
@@ -371,7 +376,15 @@ async function openScreen(page, port, screen, combo) {
             return cmd in window.__answers ? window.__answers[cmd] : null;
           },
         },
-        window: {},
+        window: {
+          getCurrentWindow: () => ({
+            setTitle: async () => {},
+            onFocusChanged: async () => () => {},
+            setTheme: async (theme) => {
+              window.__windowThemes.push(theme);
+            },
+          }),
+        },
         event: { listen: async () => () => {} },
       };
     },
@@ -636,9 +649,11 @@ function readHeader(page) {
     const status = edges(shown(".topbar .sync-line")[0]);
     const topbar = document.querySelector(".topbar");
     const box = edges(topbar);
+    const padding = getComputedStyle(topbar);
     return {
       height: box.height,
       box,
+      band: { top: box.top + parseFloat(padding.paddingTop), bottom: box.bottom - parseFloat(padding.paddingBottom) },
       logo,
       nameCutWithEllipsis:
         nameElement.scrollWidth > nameElement.clientWidth && getComputedStyle(nameElement).textOverflow === "ellipsis",
@@ -720,9 +735,9 @@ async function verifyConnectButton(page, context) {
   const middle = (box) => (box.top + box.bottom) / 2;
   const apart = (a, b) => Math.max(a.left - b.right, b.left - a.right);
   check(
-    Math.abs(middle(header.box) - middle(one.box)) < HALF_A_PIXEL && Math.abs(middle(header.logo) - middle(one.box)) < HALF_A_PIXEL,
-    `${label}: the connect button is centred on the height of the header and of the logo`,
-    { button: one.box, header: header.box, logo: header.logo }
+    Math.abs(middle(header.band) - middle(one.box)) < HALF_A_PIXEL && Math.abs(middle(header.logo) - middle(one.box)) < HALF_A_PIXEL,
+    `${label}: the connect button is centred between the header's top and bottom insets and on the logo`,
+    { button: one.box, band: header.band, logo: header.logo }
   );
   const place = { toBrand: apart(one.box, header.nameAndStatus), toHeaderEnd: one.toHeaderEnd, afterBrand: header.afterBrand };
   check(
@@ -981,6 +996,203 @@ async function checkTileNames(browser, port) {
   }
 }
 
+function readScreenTop(page) {
+  return page.evaluate(() => {
+    const drawsItself = (el) =>
+      el.matches("img, svg, button, input, select") ||
+      [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim() !== "");
+    return [...document.querySelectorAll(".screen.active *")]
+      .filter((el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && drawsItself(el))
+      .map((el) => ({ what: el.id || String(el.className.baseVal ?? el.className) || el.tagName, box: el.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 1 && box.height > 1)
+      .map(({ what, box }) => ({ what, top: box.top }))
+      .reduce((first, one) => (one.top < first.top ? one : first));
+  });
+}
+
+async function verifyTopInset(page, { label }) {
+  const first = await readScreenTop(page);
+  check(first.top >= TOP_INSET, `${label}: the first element of the screen starts ${TOP_INSET}px or more under the top edge`, first);
+}
+
+async function verifySelectionKeepsHeaderHeight(page, { label }) {
+  const height = () => page.$eval(".head-stack", (el) => el.getBoundingClientRect().height);
+  const searchTop = () => page.$eval("#screen-main .search-field", (el) => el.getBoundingClientRect().top);
+  const before = { height: await height(), searchTop: await searchTop() };
+  await page.evaluate(() => window.__csInternals.enterSelectMode("c2"));
+  await waitUntilShown(page, "#bulk-bar");
+  const selecting = { height: await height(), searchTop: await searchTop(), first: await readScreenTop(page) };
+  check(
+    selecting.height === before.height && selecting.searchTop === before.searchTop && selecting.first.top >= TOP_INSET,
+    `${label}: starting a selection keeps the header's height and its ${TOP_INSET}px top inset`,
+    { before, selecting }
+  );
+}
+
+const windowThemes = (page) => page.evaluate(() => window.__windowThemes);
+
+async function checkWindowTheme(browser, port) {
+  const codes = SCREENS.find((screen) => screen.name === "codes");
+  const firstRun = SCREENS.find((screen) => screen.name === "first run");
+  for (const [setting, theme] of Object.entries(WINDOW_THEME)) {
+    const page = await browser.newPage();
+    try {
+      await openScreen(page, port, codes, { lang: "en", theme: setting });
+      const atStart = await windowThemes(page);
+      check(
+        atStart.length === 1 && atStart[0] === theme,
+        `window theme: the ${setting} setting gives the window ${JSON.stringify(theme)} at start`,
+        atStart
+      );
+    } finally {
+      await page.close();
+    }
+  }
+
+  const page = await browser.newPage();
+  try {
+    await openScreen(page, port, firstRun, { lang: "en", theme: "system" });
+    await page.click('#screen-firstrun .theme-toggle [data-theme-set="light"]');
+    await page.click('#screen-firstrun .theme-toggle [data-theme-set="dark"]');
+    const fromToggle = await windowThemes(page);
+    check(
+      JSON.stringify(fromToggle) === JSON.stringify([null, "light", "dark"]),
+      "window theme: the theme switch of the first run screen sets the window to light and to dark",
+      fromToggle
+    );
+  } finally {
+    await page.close();
+  }
+
+  const settings = await browser.newPage();
+  try {
+    await openScreen(settings, port, codes, { lang: "en", theme: "dark" });
+    await settings.evaluate(() => {
+      openSettings();
+      openSettingsPage("display");
+    });
+    await waitUntilShown(settings, "#theme-select");
+    for (const setting of ["light", "system", "dark"]) await settings.select("#theme-select", setting);
+    const fromSelect = await windowThemes(settings);
+    check(
+      JSON.stringify(fromSelect) === JSON.stringify(["dark", "light", null, "dark"]),
+      "window theme: the theme setting sets the window to light, to the system's theme and to dark",
+      fromSelect
+    );
+  } finally {
+    await settings.close();
+  }
+}
+
+function readScrollArea(page, selector) {
+  return page.$eval(selector, (area) => {
+    const box = area.getBoundingClientRect();
+    return {
+      marked: area.classList.contains("is-scrolling"),
+      thumb: getComputedStyle(area, "::-webkit-scrollbar-thumb").backgroundColor,
+      overflow: area.scrollHeight - area.clientHeight,
+      contentWidth: area.clientWidth,
+      scrolled: area.scrollTop,
+      middle: { x: box.left + box.width / 2, y: box.top + Math.min(box.height, innerHeight - box.top) / 2 },
+      othersMarked: [...document.querySelectorAll(".is-scrolling")].filter((el) => el !== area).length,
+    };
+  }, selector);
+}
+
+async function wheelOver(page, selector) {
+  const { middle } = await readScrollArea(page, selector);
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.wheel({ deltaY: 40 });
+}
+
+async function verifyScrollbarShowsOnlyWhileScrolling(page, label, selector) {
+  const rest = await readScrollArea(page, selector);
+  check(
+    rest.overflow > 0 && !rest.marked && rest.thumb === CLEAR,
+    `${label}: the scrollbar of an area that can scroll is not drawn at rest`,
+    rest
+  );
+
+  await wheelOver(page, selector);
+  const shown = await page
+    .waitForFunction(
+      (target, clear) => {
+        const area = document.querySelector(target);
+        return area.scrollTop > 0 && area.classList.contains("is-scrolling") &&
+          getComputedStyle(area, "::-webkit-scrollbar-thumb").backgroundColor !== clear;
+      },
+      { timeout: WAIT_MS },
+      selector,
+      CLEAR
+    )
+    .then(() => true, () => false);
+  const scrolling = await readScrollArea(page, selector);
+  check(
+    shown && scrolling.othersMarked === 0 && scrolling.contentWidth === rest.contentWidth,
+    `${label}: scrolling draws the thumb of that area only, and the content keeps its width`,
+    { rest, scrolling }
+  );
+
+  const gone = await page
+    .waitForFunction(
+      (target, clear) => {
+        const area = document.querySelector(target);
+        return !area.classList.contains("is-scrolling") &&
+          getComputedStyle(area, "::-webkit-scrollbar-thumb").backgroundColor === clear;
+      },
+      { timeout: WAIT_MS },
+      selector,
+      CLEAR
+    )
+    .then(() => true, () => false);
+  check(gone, `${label}: the thumb is gone shortly after the scrolling stops`, await readScrollArea(page, selector));
+}
+
+async function verifyNoScrollbarWithoutOverflow(page, label, selector) {
+  const rest = await readScrollArea(page, selector);
+  await wheelOver(page, selector);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const after = await readScrollArea(page, selector);
+  check(
+    rest.overflow === 0 && !after.marked && after.thumb === CLEAR,
+    `${label}: an area with nothing to scroll draws no scrollbar when the wheel turns`,
+    { rest, after }
+  );
+}
+
+async function checkScrollbars(port) {
+  const browser = await puppeteer.launch({
+    executablePath: findChrome(),
+    headless: true,
+    args: ["--no-first-run"],
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+  });
+  const named = (name) => SCREENS.find((screen) => screen.name === name);
+  const areas = [
+    { screen: named("codes"), selector: "#codes-list", verify: verifyScrollbarShowsOnlyWhileScrolling },
+    { screen: named("settings root"), selector: "#settings-scroll", verify: verifyScrollbarShowsOnlyWhileScrolling },
+    { screen: named("quick search"), selector: "#pal-results", verify: verifyScrollbarShowsOnlyWhileScrolling },
+    { screen: named("settings security page"), selector: "#settings-scroll", verify: verifyNoScrollbarWithoutOverflow },
+  ];
+  try {
+    for (const combo of SCROLL_LOOKS) {
+      for (const { screen, selector, verify } of areas) {
+        const page = await browser.newPage();
+        try {
+          await openScreen(page, port, screen, combo);
+          await verify(page, `${combo.lang} ${combo.theme}, ${screen.name}`, selector);
+        } catch (e) {
+          check(false, `${combo.lang} ${combo.theme}, ${screen.name}: the scrollbar can be checked`, e.message);
+        } finally {
+          await page.close();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 async function checkScreen(browser, port, screen, combo, visits) {
   const label = `${combo.lang} ${combo.theme}, ${screen.name}`;
   const context = { ...combo, label };
@@ -1014,7 +1226,9 @@ async function checkScreen(browser, port, screen, combo, visits) {
       check(color === tokens[token], `${label}: ${selector} has the approved ${token} colour`, color);
     }
 
+    if (!screen.file) await verifyTopInset(page, context);
     if (screen.verify) await screen.verify(page, context);
+    if (screen.name === "codes") await verifySelectionKeepsHeaderHeight(page, context);
   } catch (e) {
     check(false, `${label}: the screen opens and can be read`, e.message);
   } finally {
@@ -1035,6 +1249,10 @@ async function run() {
       }
     }
     await checkTileNames(browser, server.address().port);
+    await checkWindowTheme(browser, server.address().port);
+    await browser.close();
+    browser = null;
+    await checkScrollbars(server.address().port);
   } finally {
     if (browser) await browser.close();
     server.close();

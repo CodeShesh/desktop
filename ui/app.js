@@ -36,6 +36,15 @@ function setWindowTitle() {
   }
 }
 
+function setWindowTheme() {
+  try {
+    const w = window.__TAURI__ && window.__TAURI__.window;
+    const theme = themeSetting === "dark" ? "dark" : themeSetting === "system" ? null : "light";
+    if (w && w.getCurrentWindow) w.getCurrentWindow().setTheme(theme).catch(() => {});
+  } catch (e) {
+  }
+}
+
 function setTitlebarDirection() {
   invoke("set_titlebar_rtl", { rtl: LANG === "he" })
     .then((applied) => { window.__csTitlebarRtl = { applied: !!applied, rtl: LANG === "he" }; })
@@ -129,6 +138,7 @@ function setThemeSetting(setting) {
   themeSetting = setting;
   localStorage.setItem("cs_theme", setting);
   applyTheme();
+  setWindowTheme();
 }
 
 prefersDark.addEventListener("change", () => {
@@ -5470,6 +5480,7 @@ async function init() {
   await loadI18n();
 
   applyTheme();
+  setWindowTheme();
 
   if (!localStorage.getItem("cs_lang")) {
     let osLang = DEFAULT_LANG;
