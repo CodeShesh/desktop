@@ -1198,25 +1198,25 @@ async function checkScrollbars(port) {
 const LONGER_THAN_THE_PAINT_WAIT_MS = 600;
 const readyReports = (page) => page.evaluate(() => window.__readyReports);
 
-async function openForReadyReport(browser, port, vault, { holdWindowCalls, failAtStart }) {
+async function openForReadyReport(browser, port, vault, { heldWindowCall, failAtStart }) {
   const page = await browser.newPage();
   await page.setViewport({ width: 420, height: 680 });
   await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
   await page.evaluateOnNewDocument(
-    (answers, hold, fail) => {
+    (answers, held, fail) => {
       localStorage.setItem("cs_lang", "he");
       localStorage.setItem("cs_theme", "light");
       window.__readyReports = [];
       window.__answered = [];
       const waiting = [];
-      window.__answerWindowCalls = (name) => waiting.filter((call) => call.name === name).forEach((call) => call.answer());
+      window.__answerHeldWindowCall = () => waiting.forEach((answer) => answer());
       const windowCall = (name) =>
         new Promise((resolve) => {
           const answer = () => {
             if (!window.__answered.includes(name)) window.__answered.push(name);
             resolve(true);
           };
-          if (hold) waiting.push({ name, answer });
+          if (name === held) waiting.push(answer);
           else answer();
         });
       window.__TAURI__ = {
@@ -1246,7 +1246,7 @@ async function openForReadyReport(browser, port, vault, { holdWindowCalls, failA
       };
     },
     answersFor(vault),
-    !!holdWindowCalls,
+    heldWindowCall || "",
     !!failAtStart
   );
   await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: "load" });
@@ -1258,25 +1258,29 @@ async function checkReadyReport(browser, port) {
   const lockedVault = { exists: true, unlocked: false };
   const allAnswered = JSON.stringify(["direction", "theme", "title"]);
 
-  const held = await openForReadyReport(browser, port, lockedVault, { holdWindowCalls: true });
-  try {
-    await waitUntilShown(held, "#screen-unlock");
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
-    check((await readyReports(held)).length === 0, "ready report: nothing is reported while the window title, theme and direction calls are unanswered", await readyReports(held));
-    await held.evaluate(() => ["title", "theme"].forEach(window.__answerWindowCalls));
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
-    check((await readyReports(held)).length === 0, "ready report: nothing is reported while the direction call is unanswered", await readyReports(held));
-    await held.evaluate(() => window.__answerWindowCalls("direction"));
-    await held.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
-    const reports = await readyReports(held);
-    check(reports.length === 1, "ready report: the page reports ready exactly one time", reports);
-    check(JSON.stringify(reports[0].answered) === allAnswered, "ready report: the report comes after the title, theme and direction calls were answered", reports);
-    check(JSON.stringify(reports[0].activeScreens) === JSON.stringify(["screen-unlock"]), "ready report: the lock screen is the one screen shown at the report", reports);
-  } catch (e) {
-    check(false, "ready report: the held start can be read", e.message);
-  } finally {
-    await held.close();
+  for (const heldWindowCall of ["title", "theme", "direction"]) {
+    const page = await openForReadyReport(browser, port, lockedVault, { heldWindowCall });
+    try {
+      await waitUntilShown(page, "#screen-unlock");
+      await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
+      const early = await readyReports(page);
+      check(early.length === 0, `ready report: nothing is reported while the window ${heldWindowCall} call is unanswered`, early);
+      await page.evaluate(() => window.__answerHeldWindowCall());
+      await page.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
+      await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
+      const reports = await readyReports(page);
+      check(
+        reports.length === 1 &&
+          JSON.stringify(reports[0].answered) === allAnswered &&
+          JSON.stringify(reports[0].activeScreens) === JSON.stringify(["screen-unlock"]),
+        `ready report: the page reports ready one time, with the lock screen shown, once the window ${heldWindowCall} call is answered`,
+        reports
+      );
+    } catch (e) {
+      check(false, `ready report: the start with the window ${heldWindowCall} call held can be read`, e.message);
+    } finally {
+      await page.close();
+    }
   }
 
   for (const [name, vault, screenId] of [["lock screen", lockedVault, "screen-unlock"], ["first run screen", { exists: false, unlocked: false }, "screen-firstrun"]]) {
