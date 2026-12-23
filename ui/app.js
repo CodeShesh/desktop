@@ -28,10 +28,14 @@ function resolveLang() {
   return localStorage.getItem("cs_lang") || DEFAULT_LANG;
 }
 
+let windowTitleSet = null;
+let windowThemeSet = null;
+let titlebarDirectionSet = null;
+
 function setWindowTitle() {
   try {
     const w = window.__TAURI__ && window.__TAURI__.window;
-    if (w && w.getCurrentWindow) w.getCurrentWindow().setTitle(t("app.name"));
+    if (w && w.getCurrentWindow) windowTitleSet = w.getCurrentWindow().setTitle(t("app.name"));
   } catch (e) {
   }
 }
@@ -40,15 +44,26 @@ function setWindowTheme() {
   try {
     const w = window.__TAURI__ && window.__TAURI__.window;
     const theme = themeSetting === "dark" ? "dark" : themeSetting === "system" ? null : "light";
-    if (w && w.getCurrentWindow) w.getCurrentWindow().setTheme(theme).catch(() => {});
+    if (w && w.getCurrentWindow) windowThemeSet = w.getCurrentWindow().setTheme(theme).catch(() => {});
   } catch (e) {
   }
 }
 
 function setTitlebarDirection() {
-  invoke("set_titlebar_rtl", { rtl: LANG === "he" })
+  titlebarDirectionSet = invoke("set_titlebar_rtl", { rtl: LANG === "he" })
     .then((applied) => { window.__csTitlebarRtl = { applied: !!applied, rtl: LANG === "he" }; })
     .catch(() => {});
+}
+
+async function reportMainWindowReady() {
+  const firstScreen = document.querySelector(".screen.active");
+  if (firstScreen) firstScreen.getAnimations().forEach((fade) => fade.finish());
+  const painted = new Promise((resolve) => {
+    setTimeout(resolve, 300);
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  });
+  await Promise.allSettled([windowTitleSet, windowThemeSet, titlebarDirectionSet, painted]);
+  invoke("main_window_ready").catch(() => {});
 }
 
 function applyLanguage() {
@@ -5620,4 +5635,4 @@ window.__csInternals = {
   renderSyncChip,
 };
 
-window.addEventListener("DOMContentLoaded", init);
+window.addEventListener("DOMContentLoaded", () => { init().finally(reportMainWindowReady); });

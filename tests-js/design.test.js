@@ -1195,6 +1195,124 @@ async function checkScrollbars(port) {
   }
 }
 
+const LONGER_THAN_THE_PAINT_WAIT_MS = 600;
+const readyReports = (page) => page.evaluate(() => window.__readyReports);
+
+async function openForReadyReport(browser, port, vault, { holdWindowCalls, failAtStart }) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 420, height: 680 });
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
+  await page.evaluateOnNewDocument(
+    (answers, hold, fail) => {
+      localStorage.setItem("cs_lang", "he");
+      localStorage.setItem("cs_theme", "light");
+      window.__readyReports = [];
+      window.__answered = [];
+      const waiting = [];
+      window.__answerWindowCalls = (name) => waiting.filter((call) => call.name === name).forEach((call) => call.answer());
+      const windowCall = (name) =>
+        new Promise((resolve) => {
+          const answer = () => {
+            if (!window.__answered.includes(name)) window.__answered.push(name);
+            resolve(true);
+          };
+          if (hold) waiting.push({ name, answer });
+          else answer();
+        });
+      window.__TAURI__ = {
+        core: {
+          invoke: (cmd) => {
+            if (fail && cmd === "set_close_to_tray") throw new Error("demo failure at start");
+            if (cmd === "set_titlebar_rtl") return windowCall("direction");
+            if (cmd === "main_window_ready") {
+              const active = [...document.querySelectorAll(".screen.active")];
+              window.__readyReports.push({
+                answered: [...window.__answered].sort(),
+                activeScreens: active.map((screen) => screen.id),
+                stillFading: active.flatMap((screen) => screen.getAnimations()).filter((fade) => fade.playState === "running").length,
+              });
+            }
+            return Promise.resolve(cmd in answers ? answers[cmd] : null);
+          },
+        },
+        window: {
+          getCurrentWindow: () => ({
+            setTitle: () => windowCall("title"),
+            onFocusChanged: async () => () => {},
+            setTheme: () => windowCall("theme"),
+          }),
+        },
+        event: { listen: async () => () => {} },
+      };
+    },
+    answersFor(vault),
+    !!holdWindowCalls,
+    !!failAtStart
+  );
+  await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: "load" });
+  await page.bringToFront();
+  return page;
+}
+
+async function checkReadyReport(browser, port) {
+  const lockedVault = { exists: true, unlocked: false };
+  const allAnswered = JSON.stringify(["direction", "theme", "title"]);
+
+  const held = await openForReadyReport(browser, port, lockedVault, { holdWindowCalls: true });
+  try {
+    await waitUntilShown(held, "#screen-unlock");
+    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
+    check((await readyReports(held)).length === 0, "ready report: nothing is reported while the window title, theme and direction calls are unanswered", await readyReports(held));
+    await held.evaluate(() => ["title", "theme"].forEach(window.__answerWindowCalls));
+    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
+    check((await readyReports(held)).length === 0, "ready report: nothing is reported while the direction call is unanswered", await readyReports(held));
+    await held.evaluate(() => window.__answerWindowCalls("direction"));
+    await held.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
+    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
+    const reports = await readyReports(held);
+    check(reports.length === 1, "ready report: the page reports ready exactly one time", reports);
+    check(JSON.stringify(reports[0].answered) === allAnswered, "ready report: the report comes after the title, theme and direction calls were answered", reports);
+    check(JSON.stringify(reports[0].activeScreens) === JSON.stringify(["screen-unlock"]), "ready report: the lock screen is the one screen shown at the report", reports);
+  } catch (e) {
+    check(false, "ready report: the held start can be read", e.message);
+  } finally {
+    await held.close();
+  }
+
+  for (const [name, vault, screenId] of [["lock screen", lockedVault, "screen-unlock"], ["first run screen", { exists: false, unlocked: false }, "screen-firstrun"]]) {
+    const page = await openForReadyReport(browser, port, vault, {});
+    try {
+      await page.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
+      const reports = await readyReports(page);
+      check(
+        JSON.stringify(reports[0].activeScreens) === JSON.stringify([screenId]) && reports[0].stillFading === 0,
+        `ready report: the ${name} is shown and no longer fades in when the page reports ready`,
+        reports
+      );
+    } catch (e) {
+      check(false, `ready report: the ${name} start can be read`, e.message);
+    } finally {
+      await page.close();
+    }
+  }
+
+  const failing = await openForReadyReport(browser, port, lockedVault, { failAtStart: true });
+  try {
+    await failing.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
+    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
+    const reports = await readyReports(failing);
+    check(
+      reports.length === 1 && reports[0].activeScreens.length === 0,
+      "ready report: a start that throws before a screen is shown still reports ready one time",
+      reports
+    );
+  } catch (e) {
+    check(false, "ready report: the failing start can be read", e.message);
+  } finally {
+    await failing.close();
+  }
+}
+
 async function checkScreen(browser, port, screen, combo, visits) {
   const label = `${combo.lang} ${combo.theme}, ${screen.name}`;
   const context = { ...combo, label };
@@ -1252,6 +1370,7 @@ async function run() {
     }
     await checkTileNames(browser, server.address().port);
     await checkWindowTheme(browser, server.address().port);
+    await checkReadyReport(browser, server.address().port);
     await browser.close();
     browser = null;
     await checkScrollbars(server.address().port);

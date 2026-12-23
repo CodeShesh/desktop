@@ -2,6 +2,7 @@ pub mod autostart;
 #[cfg(feature = "tauri-app")]
 pub mod http;
 pub mod install;
+pub mod main_window;
 pub mod paths;
 pub mod selfupdate;
 pub mod tray_promotion;
@@ -114,6 +115,8 @@ pub fn run() {
         close_to_tray: Mutex::new(true),
         autotype_target: Mutex::new(0),
         analytics,
+        main_window_gate: Mutex::new(main_window::Gate::for_start(background)),
+        titlebar_rtl: std::sync::atomic::AtomicBool::new(false),
     };
 
     const DEFAULT_HOTKEY: &str = "Ctrl+Shift+6";
@@ -125,20 +128,14 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            use tauri::Manager;
-            if autostart::wants_background(argv.iter().skip(1)) {
-                return;
-            }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+            if !autostart::wants_background(argv.iter().skip(1)) {
+                commands::show_main(app);
             }
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&["palette"])
-                // Restoring VISIBLE would show the window that a background launch built hidden.
+                // Restoring VISIBLE would show the main window before its page is ready.
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
@@ -161,9 +158,6 @@ pub fn run() {
                 if let Some(dir) = shared_webview_dir.clone() {
                     builder = builder.data_directory(dir);
                 }
-                if background && cfg.label == "main" {
-                    builder = builder.visible(false);
-                }
                 let dev_url = dev_url.clone();
                 builder = builder.on_navigation(move |url| is_local_app_url(url, dev_url.as_ref()));
                 builder.build()?;
@@ -184,6 +178,14 @@ pub fn run() {
             };
 
             commands::remember_main_thread();
+
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(main_window::READY_DEADLINE);
+                    commands::open_main_window_gate(&handle);
+                });
+            }
 
             let mut builder = TrayIconBuilder::with_id(commands::TRAY_ID)
                 .show_menu_on_left_click(false)
@@ -342,6 +344,7 @@ pub fn run() {
             commands::forced_update_skip,
             commands::tray_update,
             commands::set_titlebar_rtl,
+            commands::main_window_ready,
             commands::set_hotkey,
             commands::set_close_to_tray,
             commands::autostart_status,
