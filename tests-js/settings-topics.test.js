@@ -576,6 +576,18 @@ function localOnlyWarning(lang) {
   };
 }
 
+function checkInBackground(page, version) {
+  return page.evaluate(async (info) => {
+    window.__answers.check_for_update = info;
+    await window.__csInternals.runUpdateCheck("periodic");
+    window.__answers.check_for_update = null;
+  }, Object.assign({}, UPDATE, { version }));
+}
+
+async function shownUpdate(page) {
+  return { shown: await shown(page, "#update-available-panel"), title: await textOf(page, "#update-available-title") };
+}
+
 async function foundUpdates(page) {
   await page.waitForFunction(() => window.__calls.some((c) => c.cmd === "check_for_update") && !updateBusy);
 
@@ -594,16 +606,10 @@ async function foundUpdates(page) {
     manual
   );
 
-  const checkInBackground = (version) => page.evaluate(async (info) => {
-    window.__answers.check_for_update = info;
-    await window.__csInternals.runUpdateCheck("periodic");
-    window.__answers.check_for_update = null;
-  }, Object.assign({}, UPDATE, { version }));
-
   const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.getAttribute("data-topic"));
   const foundInBackground = async (version) => {
     const before = { state: await where(page), focus: await focused() };
-    await checkInBackground(version);
+    await checkInBackground(page, version);
     return {
       before,
       state: await where(page),
@@ -627,7 +633,7 @@ async function foundUpdates(page) {
   await press(page, "#settings-back");
   const onRoot = await foundInBackground("0.4.2");
   check(
-    onPage(onRoot.state, "root") && unmoved(onRoot) && onRoot.banner && onRoot.bannerText.includes("0.4.2") && onRoot.panelTitle.includes("0.4.1"),
+    onPage(onRoot.state, "root") && unmoved(onRoot) && onRoot.banner && onRoot.bannerText.includes("0.4.2"),
     "an update found in the background leaves the root and the focus in place and uses the banner",
     onRoot
   );
@@ -636,16 +642,24 @@ async function foundUpdates(page) {
   await page.focus("#theme-select");
   const onTopic = await foundInBackground("0.4.3");
   check(
-    onPage(onTopic.state, "display") && unmoved(onTopic) && onTopic.banner && onTopic.bannerText.includes("0.4.3") && onTopic.panelTitle.includes("0.4.1"),
+    onPage(onTopic.state, "display") && unmoved(onTopic) && onTopic.banner && onTopic.bannerText.includes("0.4.3"),
     "an update found in the background leaves another topic page and the focus in place and uses the banner",
     onTopic
   );
 
   await press(page, "#settings-back");
+  await openTopic(page, "updates");
+  const afterReturn = await shownUpdate(page);
+  check(
+    afterReturn.shown && afterReturn.title.includes("0.4.3"),
+    "the Updates page shows the version that the banner announced while the user was on another page",
+    afterReturn
+  );
+  await press(page, "#settings-back");
   await openTopic(page, "security");
   await press(page, "#change-pw-open");
   await page.type("#cp-current", randomPassword());
-  await checkInBackground("0.4.4");
+  await checkInBackground(page, "0.4.4");
   const typing = {
     state: await where(page),
     banner: await shown(page, "#update-banner"),
@@ -1069,10 +1083,21 @@ async function foundUpdateStays(page) {
     const root = await where(page);
     check(onPage(root, "root") && calls.length === 0, `the Settings tab from ${label} shows the root and asks the backend nothing`, { root, calls });
     await openTopic(page, "updates");
-    const panel = { shown: await shown(page, "#update-available-panel"), title: await textOf(page, "#update-available-title") };
+    const panel = await shownUpdate(page);
     check(panel.shown && panel.title.includes(UPDATE.version), `the found update is still shown after the Settings tab from ${label}`, panel);
     await press(page, "#settings-back");
   }
+
+  await openPhonesPage(page);
+  await checkInBackground(page, "0.4.5");
+  await settingsTabWithoutCalls(page);
+  await openTopic(page, "updates");
+  const afterPhones = await shownUpdate(page);
+  check(
+    afterPhones.shown && afterPhones.title.includes("0.4.5"),
+    "the Updates page shows a newer version that was found while the phones page was open",
+    afterPhones
+  );
 }
 
 async function rootGroups(page) {
@@ -1394,6 +1419,60 @@ async function savesOnlyOnRequest(page) {
     same(all, { sent: [{ id: FIRST_CARD.id, csv: null }], card: allCodesCard(false) }),
     "Save with the switch on sends all codes for its phone once",
     all
+  );
+}
+
+async function pointerClick(page, selector) {
+  await page.waitForFunction(
+    (s) =>
+      new Promise((resolve) => {
+        const target = document.querySelector(s);
+        if (!target) return resolve(false);
+        target.scrollIntoView({ block: "nearest" });
+        const place = () => JSON.stringify(target.getBoundingClientRect());
+        const first = place();
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const box = target.getBoundingClientRect();
+            const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            resolve(target.isConnected && place() === first && !!top && target.contains(top));
+          })
+        );
+      }),
+    {},
+    selector
+  );
+  await page.click(selector);
+}
+
+async function pointerChangesAndSave(page) {
+  await pressTab(page, "settings");
+  await openPhonesPage(page);
+  const ofCard = (selector) => `${selector}[data-phone-id="${FIRST_CARD.id}"]`;
+  const switchTrack = `.switch:has([data-toggle-all="${FIRST_CARD.id}"]) .switch-track`;
+
+  await pointerClick(page, switchTrack);
+  const on = await readCard(page, FIRST_CARD);
+  await pointerClick(page, switchTrack);
+  const off = await readCard(page, FIRST_CARD);
+  check(
+    same({ on, off }, { on: allCodesCard(true), off: listCard(FIRST_CARD.codes, false) }),
+    "a pointer click on the drawn switch turns all codes on and off again",
+    { on, off }
+  );
+
+  await pointerClick(page, ofCard('[data-remove-cred="server-mail-home"]'));
+  await pointerClick(page, `[data-toggle-dropdown="${FIRST_CARD.id}"]`);
+  await pointerClick(page, ofCard(`[data-add-cred="${BANK_CODE}"]`));
+  const edited = [...without(FIRST_CARD.codes, "server-mail-home"), BANK_CODE];
+  const beforeSave = await readCard(page, FIRST_CARD);
+  await pointerClick(page, `[data-save-credentials="${FIRST_CARD.id}"]`);
+  await page.waitForFunction(() => !document.querySelector(".phone-save-btn:disabled"));
+  const saved = { beforeSave, sent: await sentSaves(page), card: await readCard(page, FIRST_CARD) };
+  check(
+    same(saved, { beforeSave: listCard(edited, true), sent: [{ id: FIRST_CARD.id, csv: edited.join(",") }], card: listCard(edited, false) }),
+    "pointer clicks on a chip's remove button, the assign button, a code in the list and Save change and save the phone's list",
+    saved
   );
 }
 
@@ -1899,6 +1978,7 @@ const SCENARIOS = [
   ["phone chips in Hebrew", { lang: "he", linked: true, chips: true }, phoneChips("he")],
   ["phone chips in English", { lang: "en", linked: true, chips: true }, phoneChips("en")],
   ["phone changes and Save", { lang: "he", linked: true, chips: true }, savesOnlyOnRequest],
+  ["phone changes by pointer", { lang: "he", linked: true, chips: true }, pointerChangesAndSave],
   ["phone switch and its chips", { lang: "en", linked: true, chips: true }, switchKeepsChips],
   ["phone saves that fail or wait", { lang: "en", linked: true, chips: true }, failedAndHeldSaves],
   ["leaving the phones page with a change", { lang: "he", linked: true, chips: true }, leavingDropsChanges],

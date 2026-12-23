@@ -51,7 +51,7 @@
 - לפני מחיקה של קוד, שאלת האישור מזכירה שהשירות ימשיך לבקש קוד אימות בכניסה, ואומרת מה אפשר לשחזר אחרי המחיקה.
 - במסך הקודים בלי חשבון, הסנכרון עם חשבון הוא עכשיו כפתור בקצה הכותרת.
 - בלי חשבון, ההגדרות נפתחות באזהרה שהקודים שמורים רק במחשב הזה ואין להם גיבוי, עם כפתור לסנכרון עם חשבון.
-- המפתח שמקבלים מהשירות נקרא עכשיו בכל המסכים "מפתח הגדרה", והקוד שמקישים בשיחה נקרא "קוד אישי לשיחה".
+- המפתח שמקבלים מהשירות נקרא עכשיו "מפתח הגדרה", והקוד שמקישים בשיחה נקרא "קוד אישי לשיחה".
 - קוד בלי לוגו מציג שתי אותיות מהשם במקום אות אחת, גם בחלון החיפוש המהיר.
 - בדף הטלפונים, הכפתור שמוסיף קוד לטלפון נקרא עכשיו "שיוך קוד".
 - בדף הטלפונים, הפעלה של "כל הקודים" כבר לא מוחקת את הרשימה: כיבוי המתג לפני השמירה מחזיר את הקודים שהיו.
@@ -72,7 +72,7 @@
 - Before a code is deleted, the confirmation reminds you that the service will still ask for a verification code when you sign in, and says what can be restored.
 - On the codes screen without an account, Sync is now a button at the end of the header.
 - Without an account, Settings opens with a warning that your codes are stored only on this computer and have no backup, with a button to sync with an account.
-- The key you get from a service is now called "setup key" on every screen, and the code you enter in a call is called "personal call code".
+- The key you get from a service is now called "setup key", and the code you enter in a call is called "personal call code".
 - A code without a logo shows two letters of its name instead of one, in the quick search window too.
 - On the phones page, the button that adds a code to a phone is now called "Assign code".
 - On the phones page, turning "All codes" on no longer loses the list: turning the switch off again before saving brings the codes back.

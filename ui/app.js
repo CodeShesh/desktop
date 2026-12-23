@@ -4081,6 +4081,11 @@ function collapseUpdateNotes() {
 }
 
 function showUpdateAvailable(info) {
+  drawUpdateAvailable(info);
+  revealUpdatesPage();
+}
+
+function drawUpdateAvailable(info) {
   lastUpdateInfo = info;
   if (info.from_server) {
     const from = $("update-from-server");
@@ -4091,7 +4096,6 @@ function showUpdateAvailable(info) {
   $("update-available-title").textContent = t("updates.availableVersion", { version: info.version || "" });
   setUpdateNotes(UPDATE_NOTES_SURFACES.panel, info.notes);
   $("update-available-panel").classList.remove("hidden");
-  revealUpdatesPage();
 }
 
 function revealUpdatesPage() {
@@ -4145,10 +4149,8 @@ async function refreshServerConfig() {
 
 function notifyUpdateAvailable(info) {
   if (!info || !info.version) return;
-  if (currentScreen === "settings" && settingsPage === "updates") {
-    showUpdateAvailable(info);
-    return;
-  }
+  drawUpdateAvailable(info);
+  if (currentScreen === "settings" && settingsPage === "updates") return;
   if (localStorage.getItem(UPDATE_NOTIFIED_KEY) === info.version) return;
   localStorage.setItem(UPDATE_NOTIFIED_KEY, info.version);
   showUpdateBanner(info);
