@@ -28,6 +28,24 @@ pub fn is_local_app_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool 
 }
 
 #[cfg(feature = "tauri-app")]
+fn tracked_window_state() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    StateFlags::all().difference(StateFlags::VISIBLE)
+}
+
+#[cfg(feature = "tauri-app")]
+fn restore_size_and_place_never_maximized(window: &tauri::WebviewWindow) {
+    use tauri_plugin_window_state::{StateFlags, WindowExt};
+    let _ = window.restore_state(StateFlags::SIZE | StateFlags::POSITION);
+}
+
+#[cfg(feature = "tauri-app")]
+fn keep_restored_place_through_the_next_maximize(app: &tauri::AppHandle) {
+    use tauri_plugin_window_state::AppHandleExt;
+    let _ = app.save_window_state(tracked_window_state());
+}
+
+#[cfg(feature = "tauri-app")]
 pub fn run() {
     use std::sync::Mutex;
 
@@ -135,11 +153,8 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&["palette"])
-                // Restoring VISIBLE would show the main window before its page is ready.
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
-                )
+                .skip_initial_state("main")
+                .with_state_flags(tracked_window_state())
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -160,7 +175,11 @@ pub fn run() {
                 }
                 let dev_url = dev_url.clone();
                 builder = builder.on_navigation(move |url| is_local_app_url(url, dev_url.as_ref()));
-                builder.build()?;
+                let window = builder.build()?;
+                if cfg.label == "main" {
+                    restore_size_and_place_never_maximized(&window);
+                    keep_restored_place_through_the_next_maximize(app.handle());
+                }
             }
 
             // Without this fallback the tray has no Quit item until the webview boots.
