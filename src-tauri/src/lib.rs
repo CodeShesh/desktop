@@ -135,6 +135,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&["palette"])
+                .skip_initial_state("main")
                 // Restoring VISIBLE would show the main window before its page is ready.
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
@@ -160,7 +161,11 @@ pub fn run() {
                 }
                 let dev_url = dev_url.clone();
                 builder = builder.on_navigation(move |url| is_local_app_url(url, dev_url.as_ref()));
-                builder.build()?;
+                let window = builder.build()?;
+                if cfg.label == "main" {
+                    use tauri_plugin_window_state::{StateFlags, WindowExt};
+                    let _ = window.restore_state(StateFlags::SIZE | StateFlags::POSITION);
+                }
             }
 
             // Without this fallback the tray has no Quit item until the webview boots.
