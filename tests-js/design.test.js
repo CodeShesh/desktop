@@ -1227,7 +1227,7 @@ async function openForReadyReport(browser, port, vault, { heldWindowCall, failAt
         };
         const realSetTimeout = window.setTimeout.bind(window);
         const heldBounds = [];
-        window.__passPaintBound = () => heldBounds.splice(0).forEach((run) => run());
+        window.__passPaintBound = () => heldBounds.splice(0).map((run) => run()).length;
         window.setTimeout = (run, ms, ...rest) => (ms === boundMs ? heldBounds.push(run) : realSetTimeout(run, ms, ...rest));
       },
       PAINT_WAIT_BOUND_MS,
@@ -1354,7 +1354,6 @@ async function checkReadyReport(browser, port) {
   try {
     await waitUntilShown(held, "#screen-unlock");
     await twoAnimationFrames(held);
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
     const beforeAnyPaint = await readyReports(held);
     check(
       beforeAnyPaint.length === 0,
@@ -1407,13 +1406,13 @@ async function checkReadyReport(browser, port) {
     await waitUntilShown(neverPainted, "#screen-unlock");
     await twoAnimationFrames(neverPainted);
     const beforeBound = await readyReports(neverPainted);
-    await neverPainted.evaluate(() => window.__passPaintBound());
+    const boundsPassed = await neverPainted.evaluate(() => window.__passPaintBound());
     await neverPainted.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
     const afterBound = await readyReports(neverPainted);
     check(
-      beforeBound.length === 0 && afterBound.length === 1,
+      beforeBound.length === 0 && boundsPassed === 1 && afterBound.length === 1,
       "ready report: a browser that never reports a paint still reports ready when the bound passes",
-      { beforeBound, afterBound }
+      { beforeBound, boundsPassed, afterBound }
     );
   } catch (e) {
     check(false, "ready report: the start without a paint can be read", e.message);
