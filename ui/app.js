@@ -55,12 +55,23 @@ function setTitlebarDirection() {
     .catch(() => {});
 }
 
+function firstContentPainted() {
+  return new Promise((resolve) => {
+    new PerformanceObserver((entries, observer) => {
+      if (entries.getEntriesByName("first-contentful-paint").length === 0) return;
+      observer.disconnect();
+      resolve();
+    }).observe({ type: "paint", buffered: true });
+  });
+}
+
 async function reportMainWindowReady() {
   const firstScreen = document.querySelector(".screen.active");
   if (firstScreen) firstScreen.getAnimations().forEach((fade) => fade.finish());
   const painted = new Promise((resolve) => {
+    if (!firstScreen) return resolve();
     setTimeout(resolve, 300);
-    requestAnimationFrame(() => requestAnimationFrame(resolve));
+    firstContentPainted().then(resolve);
   });
   await Promise.allSettled([windowTitleSet, windowThemeSet, titlebarDirectionSet, painted]);
   invoke("main_window_ready").catch(() => {});

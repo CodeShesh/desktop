@@ -1198,10 +1198,50 @@ async function checkScrollbars(port) {
 const LONGER_THAN_THE_PAINT_WAIT_MS = 600;
 const readyReports = (page) => page.evaluate(() => window.__readyReports);
 
-async function openForReadyReport(browser, port, vault, { heldWindowCall, failAtStart }) {
+const PAINT_WAIT_BOUND_MS = 300;
+const twoAnimationFrames = (page) =>
+  page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+async function openForReadyReport(browser, port, vault, { heldWindowCall, failAtStart, paintRecordedBeforeStart, heldPaint }) {
   const page = await browser.newPage();
   await page.setViewport({ width: 420, height: 680 });
   await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
+  if (heldPaint) {
+    await page.evaluateOnNewDocument(
+      (boundMs, recorded) => {
+        const listOf = (names) => ({ getEntriesByName: (name) => (names.includes(name) ? [{ name }] : []) });
+        const watchers = [];
+        window.__recordPaint = (names) => watchers.slice().forEach((watcher) => watcher(listOf(names)));
+        window.PerformanceObserver = class {
+          constructor(callback) {
+            this.deliver = (entries) => callback(entries, this);
+          }
+          observe(options) {
+            if (options.type !== "paint") return;
+            watchers.push(this.deliver);
+            if (options.buffered && recorded.length) Promise.resolve().then(() => this.deliver(listOf(recorded)));
+          }
+          disconnect() {
+            watchers.splice(watchers.indexOf(this.deliver), 1);
+          }
+        };
+        const realSetTimeout = window.setTimeout.bind(window);
+        const heldBounds = [];
+        window.__passPaintBound = () => heldBounds.splice(0).forEach((run) => run());
+        window.setTimeout = (run, ms, ...rest) => (ms === boundMs ? heldBounds.push(run) : realSetTimeout(run, ms, ...rest));
+      },
+      PAINT_WAIT_BOUND_MS,
+      paintRecordedBeforeStart || []
+    );
+  } else {
+    await page.evaluateOnNewDocument(() => {
+      new MutationObserver((changes, observer) => {
+        if (!document.querySelector(".screen.active")) return;
+        window.__firstScreenActiveAt = performance.now();
+        observer.disconnect();
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    });
+  }
   await page.evaluateOnNewDocument(
     (answers, held, fail) => {
       localStorage.setItem("cs_lang", "he");
@@ -1293,6 +1333,16 @@ async function checkReadyReport(browser, port) {
         `ready report: the ${name} is shown and no longer fades in when the page reports ready`,
         reports
       );
+      await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint").length > 0, { timeout: WAIT_MS });
+      const painted = await page.evaluate(() => ({
+        firstContentAt: performance.getEntriesByName("first-contentful-paint")[0].startTime,
+        firstScreenActiveAt: window.__firstScreenActiveAt,
+      }));
+      check(
+        painted.firstScreenActiveAt > 0 && painted.firstContentAt >= painted.firstScreenActiveAt,
+        `ready report: the browser paints no content before the ${name} is active`,
+        painted
+      );
     } catch (e) {
       check(false, `ready report: the ${name} start can be read`, e.message);
     } finally {
@@ -1300,7 +1350,78 @@ async function checkReadyReport(browser, port) {
     }
   }
 
-  const failing = await openForReadyReport(browser, port, lockedVault, { failAtStart: true });
+  const held = await openForReadyReport(browser, port, lockedVault, { heldPaint: true });
+  try {
+    await waitUntilShown(held, "#screen-unlock");
+    await twoAnimationFrames(held);
+    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
+    const beforeAnyPaint = await readyReports(held);
+    check(
+      beforeAnyPaint.length === 0,
+      "ready report: nothing is reported after two animation frames while the browser has painted no content",
+      beforeAnyPaint
+    );
+    await held.evaluate(() => window.__recordPaint(["first-paint"]));
+    await twoAnimationFrames(held);
+    const afterBackground = await readyReports(held);
+    check(afterBackground.length === 0, "ready report: a painted background alone does not report ready", afterBackground);
+    await held.evaluate(() => window.__recordPaint(["first-paint", "first-contentful-paint"]));
+    await held.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
+    await held.evaluate(() => {
+      window.__recordPaint(["first-contentful-paint"]);
+      window.__passPaintBound();
+    });
+    await twoAnimationFrames(held);
+    const afterContent = await readyReports(held);
+    check(
+      afterContent.length === 1 && JSON.stringify(afterContent[0].activeScreens) === JSON.stringify(["screen-unlock"]),
+      "ready report: the page reports ready one time once the browser has painted the first content",
+      afterContent
+    );
+  } catch (e) {
+    check(false, "ready report: the start with the paint held back can be read", e.message);
+  } finally {
+    await held.close();
+  }
+
+  const paintedEarly = await openForReadyReport(browser, port, lockedVault, {
+    heldPaint: true,
+    paintRecordedBeforeStart: ["first-paint", "first-contentful-paint"],
+  });
+  try {
+    await paintedEarly.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
+    const reports = await readyReports(paintedEarly);
+    check(
+      reports.length === 1,
+      "ready report: content that the browser painted before the start code ended reports ready without a further wait",
+      reports
+    );
+  } catch (e) {
+    check(false, "ready report: the start with content painted early can be read", e.message);
+  } finally {
+    await paintedEarly.close();
+  }
+
+  const neverPainted = await openForReadyReport(browser, port, lockedVault, { heldPaint: true });
+  try {
+    await waitUntilShown(neverPainted, "#screen-unlock");
+    await twoAnimationFrames(neverPainted);
+    const beforeBound = await readyReports(neverPainted);
+    await neverPainted.evaluate(() => window.__passPaintBound());
+    await neverPainted.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
+    const afterBound = await readyReports(neverPainted);
+    check(
+      beforeBound.length === 0 && afterBound.length === 1,
+      "ready report: a browser that never reports a paint still reports ready when the bound passes",
+      { beforeBound, afterBound }
+    );
+  } catch (e) {
+    check(false, "ready report: the start without a paint can be read", e.message);
+  } finally {
+    await neverPainted.close();
+  }
+
+  const failing = await openForReadyReport(browser, port, lockedVault, { failAtStart: true, heldPaint: true });
   try {
     await failing.waitForFunction(() => window.__readyReports.length > 0, { timeout: WAIT_MS });
     await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_THE_PAINT_WAIT_MS));
