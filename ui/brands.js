@@ -493,16 +493,16 @@ function resolveBrand(logo, label) {
 }
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 
 function tileLetters(label) {
-  const words = String(label || "")
+  const [first = [], second] = String(label || "")
     .replace(/\p{Bidi_Control}/gu, "")
     .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => Array.from(GRAPHEMES.segment(word), (part) => part.segment));
-  if (words.length === 0) return "?";
-  const letters = words.length === 1 ? words[0].slice(0, 2) : [words[0][0], words[1][0]];
-  return letters.join("").toUpperCase();
+    .map((word) => Array.from(GRAPHEMES.segment(word), (part) => part.segment).filter((part) => LETTER_OR_DIGIT.test(part)))
+    .filter((letters) => letters.length > 0);
+  const shown = second ? [first[0], second[0]] : first.slice(0, 2);
+  return shown.join("").toUpperCase() || "?";
 }
 
 function escapeAttrLocal(s) {
