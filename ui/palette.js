@@ -15,6 +15,7 @@ function applyLang() {
 
 let credentials = [];
 let codeMap = {};
+let updateBlocked = false;
 let results = [];
 let selected = 0;
 let pollTimer = null;
@@ -86,8 +87,21 @@ async function pollCodes() {
     const list = await invoke("codes_now");
     codeMap = {};
     for (const c of list) codeMap[c.id] = c;
+    if (updateBlocked) {
+      updateBlocked = false;
+      await loadData();
+    }
+    const shown = credentials.filter((c) => codeMap[c.id]);
+    if (shown.length !== credentials.length) {
+      credentials = shown;
+      renderResults();
+    }
     updateRowCodes();
   } catch (e) {
+    if (String(e) !== "app_update_required") return;
+    updateBlocked = true;
+    codeMap = {};
+    renderResults();
   }
 }
 function startPolling() {
@@ -118,7 +132,7 @@ function filterCreds() {
 }
 
 function renderResults() {
-  results = filterCreds();
+  results = updateBlocked ? [] : filterCreds();
   if (selected >= results.length) selected = Math.max(0, results.length - 1);
   const wrap = $("pal-results");
   const empty = $("pal-empty");
@@ -126,7 +140,8 @@ function renderResults() {
   if (results.length === 0) {
     wrap.innerHTML = "";
     empty.classList.remove("hidden");
-    empty.textContent = credentials.length === 0 ? t("palette.empty") : t("palette.noResults");
+    if (updateBlocked) empty.textContent = t("errors.app_update_required");
+    else empty.textContent = credentials.length === 0 ? t("palette.empty") : t("palette.noResults");
     return;
   }
   empty.classList.add("hidden");
@@ -137,8 +152,7 @@ function renderResults() {
     row.className = "pal-row" + (i === selected ? " active" : "");
     row.dataset.id = c.id;
     row.dataset.index = String(i);
-    const logoClass = window.Brands.hasBrandLogo(c.logo, c.label) ? "pal-logo has-brand" : "pal-logo";
-    const acct = c.account ? '<div class="pal-account">' + escapeHtml(c.account) + "</div>" : "";
+    const acct = c.account ? '<div class="pal-account" dir="auto">' + escapeHtml(c.account) + "</div>" : "";
     const orgGlyph = c.is_shared ? ORG_GLYPH : "";
     row.title =
       c.label +
@@ -150,12 +164,10 @@ function renderResults() {
             : t("codes.orgBadgeTooltip"))
         : "");
     row.innerHTML =
-      '<div class="' + logoClass + '">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
-      '<div class="pal-info"><div class="pal-label">' + orgGlyph + escapeHtml(c.label) + "</div>" + acct + "</div>" +
-      '<div class="pal-code"><span class="pal-digits" data-code>------</span>' +
-      '<span class="pal-secs" data-secs></span></div>' +
-      '<div class="pal-progress-track" aria-hidden="true">' +
-      '<div class="pal-progress" data-bar></div></div>';
+      '<div class="code-logo">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
+      '<div class="pal-info"><div class="pal-label" dir="auto">' + orgGlyph + escapeHtml(c.label) + "</div>" + acct + "</div>" +
+      '<span class="pal-digits" data-code>------</span>' +
+      '<div class="code-ring" data-ring><span data-secs></span></div>';
     row.addEventListener("click", () => {
       selected = i;
       renderSelection();
@@ -176,8 +188,7 @@ function updateRowCodes() {
   document.querySelectorAll(".pal-row").forEach((row) => {
     const info = codeMap[row.dataset.id];
     const digits = row.querySelector("[data-code]");
-    const secs = row.querySelector("[data-secs]");
-    const bar = row.querySelector("[data-bar]");
+    const ring = row.querySelector("[data-ring]");
     if (!info || !digits) return;
     const grouped = groupCode(info.code);
     if (digits.textContent !== grouped) digits.textContent = grouped;
@@ -186,17 +197,13 @@ function updateRowCodes() {
     const period = Number(info.period) > 0 ? Number(info.period) : 30;
     const state = otpUrgency(left);
     digits.classList.toggle("expiring", state === "urgent");
-    if (secs) {
-      secs.textContent = t("codes.secondsShort", { s: String(left) });
-      secs.classList.toggle("warning", state === "warning");
-      secs.classList.toggle("urgent", state === "urgent");
-      secs.setAttribute("title", t("palette.secondsLeft", { seconds: left }));
-    }
-    if (bar) {
+    if (ring) {
       const frac = Math.max(0, Math.min(1, left / period));
-      bar.style.width = (frac * 100).toFixed(2) + "%";
-      bar.classList.toggle("warning", state === "warning");
-      bar.classList.toggle("urgent", state === "urgent");
+      ring.style.setProperty("--p", (frac * 100).toFixed(2));
+      ring.classList.toggle("warning", state === "warning");
+      ring.classList.toggle("urgent", state === "urgent");
+      ring.setAttribute("title", t("palette.secondsLeft", { seconds: left }));
+      ring.querySelector("[data-secs]").textContent = String(left);
     }
   });
 }
@@ -297,7 +304,7 @@ async function copySelected() {
 
 async function runAutoType(copy) {
   const c = selectedCred();
-  if (!c) return;
+  if (!c || !codeMap[c.id]) return;
   await refreshTarget();
   if (!willType()) {
     copySelected();
@@ -313,7 +320,13 @@ async function runAutoType(copy) {
   });
 }
 
+function forgetCodes() {
+  codeMap = {};
+  renderResults();
+}
+
 function hidePalette() {
+  forgetCodes();
   invoke("palette_hide").catch(() => {});
 }
 
@@ -378,6 +391,12 @@ async function wireOpenEvent() {
     const ev = window.__TAURI__ && window.__TAURI__.event;
     if (!ev || !ev.listen) return;
     await ev.listen("palette-open", () => onPaletteOpen());
+    await ev.listen("account-state", async () => {
+      if (locked) return;
+      codeMap = {};
+      await loadData();
+      await pollCodes();
+    });
     await ev.listen("autotype-done", (e) => {
       const code = e && e.payload && e.payload.code;
       if (code && clipboardClearEnabled()) scheduleClipboardClear(code);
@@ -387,6 +406,7 @@ async function wireOpenEvent() {
 }
 
 async function onPaletteOpen() {
+  forgetCodes();
   window.Analytics && window.Analytics.track("hotkey_used");
   applySavedTheme();
   applyLang();
@@ -409,12 +429,6 @@ async function init() {
   await loadI18n();
   applySavedTheme();
   applyLang();
-
-  invoke("install_id")
-    .then((id) => {
-      if (id) window.CS_INSTALL_ID = id;
-    })
-    .catch(() => {});
 
   const onSearch = () => {
     selected = 0;

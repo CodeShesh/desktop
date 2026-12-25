@@ -29,14 +29,14 @@ The import screen names other authenticator apps (Google Authenticator, Aegis, E
 
 ## Rust crates
 
-The Windows build links 400 crates from crates.io (the list below, from `cargo metadata --filter-platform x86_64-pc-windows-msvc` over `src-tauri/Cargo.lock`). The full lockfile, which also covers other platforms and build-only tools, holds 670. Each crate keeps its own licence; the licence texts ship with each crate's source on crates.io.
+The Windows build links 401 crates from crates.io (the list below, from `cargo metadata --filter-platform x86_64-pc-windows-msvc` over `src-tauri/Cargo.lock`). The full lockfile, which also covers other platforms and build-only tools, holds 681. Each crate keeps its own licence; the licence texts ship with each crate's source on crates.io.
 
 Licences, as each crate declares them:
 
 | Crates | Licence expression |
 | ---: | --- |
-| 201 | `MIT OR Apache-2.0` |
-| 67 | `MIT` |
+| 200 | `MIT OR Apache-2.0` |
+| 68 | `MIT` |
 | 60 | `Apache-2.0 OR MIT` |
 | 18 | `Unicode-3.0` |
 | 7 | `Unlicense OR MIT` |
@@ -45,10 +45,10 @@ Licences, as each crate declares them:
 | 5 | `MPL-2.0` |
 | 4 | `Apache-2.0` |
 | 3 | `Zlib OR Apache-2.0 OR MIT` |
+| 3 | `Apache-2.0 OR ISC OR MIT` |
 | 2 | `BSL-1.0` |
 | 2 | `CC0-1.0 OR MIT-0 OR Apache-2.0` |
 | 2 | `Zlib` |
-| 2 | `Apache-2.0 OR ISC OR MIT` |
 | 2 | `BSD-3-Clause OR Apache-2.0` |
 | 2 | `ISC` |
 | 2 | `BSD-2-Clause OR Apache-2.0 OR MIT` |
@@ -149,7 +149,7 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `dtoa-short` | 0.3.5 | `MPL-2.0` | https://github.com/upsuper/dtoa-short |
 | `dunce` | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | https://gitlab.com/kornelski/dunce |
 | `dyn-clone` | 1.0.20 | `MIT OR Apache-2.0` | https://github.com/dtolnay/dyn-clone |
-| `ecdsa` | 0.17.0 | `Apache-2.0 OR MIT` | https://github.com/RustCrypto/signatures |
+| `ecdsa` | 0.17.1 | `Apache-2.0 OR MIT` | https://github.com/RustCrypto/signatures |
 | `ed25519` | 3.0.0 | `Apache-2.0 OR MIT` | https://github.com/RustCrypto/signatures |
 | `ed25519-dalek` | 3.0.0 | `BSD-3-Clause` | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek |
 | `elliptic-curve` | 0.14.3 | `Apache-2.0 OR MIT` | https://github.com/RustCrypto/traits |
@@ -257,7 +257,7 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `phf_generator` | 0.13.1 | `MIT` | https://github.com/rust-phf/rust-phf |
 | `phf_macros` | 0.13.1 | `MIT` | https://github.com/rust-phf/rust-phf |
 | `phf_shared` | 0.13.1 | `MIT` | https://github.com/rust-phf/rust-phf |
-| `pin-project-lite` | 0.2.17 | `Apache-2.0 OR MIT` | https://github.com/taiki-e/pin-project-lite |
+| `pin-project-lite` | 0.2.19 | `Apache-2.0 OR MIT` | https://github.com/taiki-e/pin-project-lite |
 | `pkcs8` | 0.11.0 | `Apache-2.0 OR MIT` | https://github.com/RustCrypto/formats |
 | `plist` | 1.10.0 | `MIT` | https://github.com/ebarnard/rust-plist/ |
 | `png` | 0.18.1 | `MIT OR Apache-2.0` | https://github.com/image-rs/image-png |
@@ -270,7 +270,6 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `primeorder` | 0.14.0 | `Apache-2.0 OR MIT` | https://github.com/RustCrypto/elliptic-curves |
 | `proc-macro2` | 1.0.107 | `MIT OR Apache-2.0` | https://github.com/dtolnay/proc-macro2 |
 | `pxfm` | 0.1.30 | `BSD-3-Clause OR Apache-2.0` | https://github.com/awxkee/pxfm |
-| `qrcode` | 0.15.0 | `MIT OR Apache-2.0` | https://github.com/kennytm/qrcode-rust |
 | `quick-error` | 2.0.1 | `MIT/Apache-2.0` | http://github.com/tailhook/quick-error |
 | `quick-xml` | 0.41.0 | `MIT` | https://github.com/tafia/quick-xml |
 | `quinn` | 0.11.11 | `MIT OR Apache-2.0` | https://github.com/quinn-rs/quinn |
@@ -297,6 +296,7 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `rustc-hash` | 2.1.3 | `Apache-2.0 OR MIT` | https://github.com/rust-lang/rustc-hash |
 | `rustc_version` | 0.4.1 | `MIT OR Apache-2.0` | https://github.com/djc/rustc-version-rs |
 | `rustls` | 0.23.46 | `Apache-2.0 OR ISC OR MIT` | https://github.com/rustls/rustls |
+| `rustls-native-certs` | 0.8.4 | `Apache-2.0 OR ISC OR MIT` | https://github.com/rustls/rustls-native-certs |
 | `rustls-pki-types` | 1.15.1 | `MIT OR Apache-2.0` | https://github.com/rustls/pki-types |
 | `rustls-platform-verifier` | 0.7.0 | `MIT OR Apache-2.0` | https://github.com/rustls/rustls-platform-verifier |
 | `rustls-webpki` | 0.103.16 | `ISC` | https://github.com/rustls/webpki |
@@ -304,6 +304,7 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `ryu` | 1.0.23 | `Apache-2.0 OR BSL-1.0` | https://github.com/dtolnay/ryu |
 | `salsa20` | 0.11.0 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/stream-ciphers |
 | `same-file` | 1.0.6 | `Unlicense/MIT` | https://github.com/BurntSushi/same-file |
+| `schannel` | 0.1.29 | `MIT` | https://github.com/steffengy/schannel-rs |
 | `schemars` | 0.8.22 | `MIT` | https://github.com/GREsau/schemars |
 | `schemars` | 0.9.0 | `MIT` | https://github.com/GREsau/schemars |
 | `schemars` | 1.2.1 | `MIT` | https://github.com/GREsau/schemars |
@@ -313,10 +314,10 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `sec1` | 0.8.1 | `Apache-2.0 OR MIT` | https://github.com/RustCrypto/formats |
 | `selectors` | 0.38.0 | `MPL-2.0` | https://github.com/servo/stylo |
 | `semver` | 1.0.28 | `MIT OR Apache-2.0` | https://github.com/dtolnay/semver |
-| `serde` | 1.0.229 | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
+| `serde` | 1.0.230 | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
 | `serde-untagged` | 0.1.9 | `MIT OR Apache-2.0` | https://github.com/dtolnay/serde-untagged |
-| `serde_core` | 1.0.229 | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
-| `serde_derive` | 1.0.229 | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
+| `serde_core` | 1.0.230 | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
+| `serde_derive` | 1.0.230 | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
 | `serde_derive_internals` | 0.29.1 | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
 | `serde_json` | 1.0.157 | `MIT OR Apache-2.0` | https://github.com/serde-rs/json |
 | `serde_repr` | 0.1.21 | `MIT OR Apache-2.0` | https://github.com/dtolnay/serde-repr |
@@ -412,7 +413,7 @@ Five crates are under the Mozilla Public License 2.0, a file-level licence: `css
 | `want` | 0.3.1 | `MIT` | https://github.com/seanmonstar/want |
 | `web-time` | 1.1.0 | `MIT OR Apache-2.0` | https://github.com/daxpedda/web-time |
 | `web_atoms` | 0.2.5 | `MIT OR Apache-2.0` | https://github.com/servo/html5ever |
-| `webpki-roots` | 1.0.11 | `CDLA-Permissive-2.0` | https://github.com/rustls/webpki-roots |
+| `webpki-roots` | 1.0.12 | `CDLA-Permissive-2.0` | https://github.com/rustls/webpki-roots |
 | `webview2-com` | 0.39.1 | `MIT` | https://github.com/wravery/webview2-rs |
 | `webview2-com-macros` | 0.8.1 | `MIT` | https://github.com/wravery/webview2-rs |
 | `webview2-com-sys` | 0.39.1 | `MIT` | https://github.com/wravery/webview2-rs |

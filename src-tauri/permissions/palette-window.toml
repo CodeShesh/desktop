@@ -8,8 +8,8 @@
 #
 # Keep this list in step with the `invoke("...")` calls in ui/palette.js, plus
 # ui/analytics.js, which the palette loads and which tracks two events of its
-# own (auto-type used, hotkey used). Sending those used to be a `fetch` from the
-# webview and is a command now, so it belongs on this list too.
+# own (auto-type used, hotkey used). The analytics commands touch no vault data.
+# src-tauri/tests/command_permissions.rs checks the list against both files.
 
 [[permission]]
 identifier = "palette-window-commands"
@@ -24,6 +24,9 @@ commands.allow = [
   "auto_type",
   "autotype_target",
   "palette_hide",
-  "install_id",
-  "submit_analytics_event",
+  "analytics_carry_over",
+  "analytics_track",
+  "analytics_flush",
+  "analytics_set_enabled",
+  "analytics_enabled",
 ]

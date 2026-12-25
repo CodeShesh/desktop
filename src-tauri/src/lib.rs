@@ -1,17 +1,12 @@
-pub mod autolock;
 pub mod autostart;
+#[cfg(feature = "tauri-app")]
+pub mod http;
 pub mod install;
-pub mod legacy_ids;
+pub mod main_window;
 pub mod paths;
-pub mod policy;
-pub mod portable;
-pub mod qr;
 pub mod selfupdate;
-pub mod sync;
-pub mod totp;
-pub mod transport;
+pub mod tray_promotion;
 pub mod updater;
-pub mod vault;
 
 #[cfg(feature = "tauri-app")]
 pub mod commands;
@@ -30,6 +25,24 @@ pub fn is_local_app_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool 
         "about" => url.path() == "blank",
         _ => false,
     }
+}
+
+#[cfg(feature = "tauri-app")]
+fn tracked_window_state() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    StateFlags::all().difference(StateFlags::VISIBLE)
+}
+
+#[cfg(feature = "tauri-app")]
+fn restore_size_and_place_never_maximized(window: &tauri::WebviewWindow) {
+    use tauri_plugin_window_state::{StateFlags, WindowExt};
+    let _ = window.restore_state(StateFlags::SIZE | StateFlags::POSITION);
+}
+
+#[cfg(feature = "tauri-app")]
+fn keep_restored_place_through_the_next_maximize(app: &tauri::AppHandle) {
+    use tauri_plugin_window_state::AppHandleExt;
+    let _ = app.save_window_state(tracked_window_state());
 }
 
 #[cfg(feature = "tauri-app")]
@@ -61,7 +74,8 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION")
             ),
         );
-        if selfupdate::run_pending_boot_swap(&exe, &log, background) {
+        if selfupdate::run_pending_boot_swap(&exe, &log, background, selfupdate::UPDATER_PUBKEY_B64)
+        {
             std::process::exit(0);
         }
 
@@ -86,22 +100,41 @@ pub fn run() {
         }));
     }
 
+    let analytics = commands::AnalyticsGate::for_data_dir(&data_dir);
+    let core = shesh_core::Core::new(shesh_core::HostConfig {
+        client: shesh_core::ClientKind::Desktop,
+        data_dir: data_dir.clone(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        device: shesh_core::DeviceInfo {
+            hostname: commands::device_hostname(),
+            os_version: commands::os_version_string(),
+            arch: std::env::consts::ARCH.to_string(),
+        },
+    });
+    if let Ok(stored) = shesh_core::vault::read_install_header(&vault_path) {
+        let exe_dir = exe
+            .parent()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (resolved, origin) =
+            install::resolve_install(stored, &exe_dir, || uuid::Uuid::new_v4().to_string());
+        if origin.needs_save() {
+            let _ = core.update_install_state(resolved);
+        }
+    }
+
     let state = commands::AppState {
-        vault: Mutex::new(None),
+        core,
+        http: http::ReqwestHttp::new().expect("cannot build the HTTP client"),
         data_dir,
         vault_path,
         portable,
         background,
-        pending_link: Mutex::new(None),
-        needs_reauth: Mutex::new(false),
         close_to_tray: Mutex::new(true),
-        update_base: Mutex::new(None),
-        install: Mutex::new(None),
-        last_server_contact: Mutex::new(0),
         autotype_target: Mutex::new(0),
-        net: Mutex::new(commands::NetState::default()),
-        server_update_required: Mutex::new(false),
-        last_activity: Mutex::new(None),
+        analytics,
+        main_window_gate: Mutex::new(main_window::Gate::for_start(background)),
+        titlebar_rtl: std::sync::atomic::AtomicBool::new(false),
     };
 
     const DEFAULT_HOTKEY: &str = "Ctrl+Shift+6";
@@ -113,24 +146,15 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            use tauri::Manager;
-            if autostart::wants_background(argv.iter().skip(1)) {
-                return;
-            }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+            if !autostart::wants_background(argv.iter().skip(1)) {
+                commands::show_main(app);
             }
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&["palette"])
-                // Restoring VISIBLE would show the window that a background launch built hidden.
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
-                )
+                .skip_initial_state("main")
+                .with_state_flags(tracked_window_state())
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -149,18 +173,19 @@ pub fn run() {
                 if let Some(dir) = shared_webview_dir.clone() {
                     builder = builder.data_directory(dir);
                 }
-                if background && cfg.label == "main" {
-                    builder = builder.visible(false);
-                }
                 let dev_url = dev_url.clone();
                 builder = builder.on_navigation(move |url| is_local_app_url(url, dev_url.as_ref()));
-                builder.build()?;
+                let window = builder.build()?;
+                if cfg.label == "main" {
+                    restore_size_and_place_never_maximized(&window);
+                    keep_restored_place_through_the_next_maximize(app.handle());
+                }
             }
 
             // Without this fallback the tray has no Quit item until the webview boots.
             let default_menu = match (
                 MenuItemBuilder::with_id("tray_open", "Open").build(app),
-                MenuItemBuilder::with_id("tray_quit", "Quit").build(app),
+                MenuItemBuilder::with_id("tray_quit", "Exit").build(app),
             ) {
                 (Ok(open_i), Ok(quit_i)) => MenuBuilder::new(app)
                     .item(&open_i)
@@ -172,6 +197,14 @@ pub fn run() {
             };
 
             commands::remember_main_thread();
+
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(main_window::READY_DEADLINE);
+                    commands::open_main_window_gate(&handle);
+                });
+            }
 
             let mut builder = TrayIconBuilder::with_id(commands::TRAY_ID)
                 .show_menu_on_left_click(false)
@@ -221,6 +254,7 @@ pub fn run() {
             app.manage(commands::TrayState {
                 tray: std::sync::Mutex::new(Some(tray)),
             });
+            tray_promotion::promote_in_background(&exe);
 
             let _ = commands::register_hotkey(app.handle(), DEFAULT_HOTKEY);
 
@@ -232,9 +266,7 @@ pub fn run() {
                     ));
                     use tauri::Emitter;
                     let _ = handle.emit_to("main", "background-tick", ());
-                    commands::autolock_watchdog_tick(&handle);
-                    let hb = handle.clone();
-                    std::thread::spawn(move || commands::heartbeat_tick(&hb));
+                    commands::background_tick(&handle);
                 });
             }
             Ok(())
@@ -299,20 +331,31 @@ pub fn run() {
             commands::qr_scan_screens,
             commands::qr_from_clipboard_image,
             commands::link_start,
+            commands::link_open,
+            commands::pending_link,
+            commands::link_cancel,
             commands::link_poll,
             commands::link_status,
             commands::link_finalize,
-            commands::link_disconnect,
+            commands::disconnect_preview,
+            commands::disconnect,
             commands::sync_now,
             commands::phones_list,
             commands::account_info,
             commands::phone_update_pin,
             commands::phone_reveal_pin,
             commands::phone_set_credentials,
+            commands::phone_assign,
+            commands::devices_list,
+            commands::device_revoke,
             commands::pending_crash_reports,
             commands::submit_crash_report,
             commands::discard_crash_report,
-            commands::submit_analytics_event,
+            commands::analytics_carry_over,
+            commands::analytics_track,
+            commands::analytics_flush,
+            commands::analytics_set_enabled,
+            commands::analytics_enabled,
             commands::app_runtime_info,
             commands::os_locale,
             commands::install_id,
@@ -320,6 +363,7 @@ pub fn run() {
             commands::forced_update_skip,
             commands::tray_update,
             commands::set_titlebar_rtl,
+            commands::main_window_ready,
             commands::set_hotkey,
             commands::set_close_to_tray,
             commands::autostart_status,

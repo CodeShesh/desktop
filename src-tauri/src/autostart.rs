@@ -347,6 +347,7 @@ mod tests {
         assert!(EntryState::Stale.is_enabled());
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_drive_letter_change_is_stale_not_foreign() {
         let old = run_command(Path::new(r"E:\Tools\Shesh\Code Shesh.exe"));

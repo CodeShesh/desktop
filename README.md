@@ -29,8 +29,6 @@ Code Shesh is a 2FA hub, not a password manager: it stores the second factor, ne
 
 The app runs on Windows 10 and Windows 11 (64-bit), and uses the Microsoft Edge WebView2 runtime that Windows already includes.
 
-To build from source, see [docs/development.md](docs/development.md).
-
 ## Common questions
 
 **Where are my codes stored?**
@@ -47,15 +45,6 @@ No. Code Shesh stores two-factor codes only.
 
 **How do I report a bug or get help?**
 Contact us through the form at <https://shesh.net/contact>. To report a security vulnerability, follow [SECURITY.md](SECURITY.md).
-
-## Documents
-
-- [Development](docs/development.md): build, run and test the app.
-- [Releasing](docs/releasing.md): how a version is built, signed and published.
-- [The updater signing key](docs/signing-key.md): where the key lives and how to rotate it.
-- [Changelog](CHANGELOG.md)
-- [Security policy](SECURITY.md)
-- [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 <details>
 <summary>Stack</summary>

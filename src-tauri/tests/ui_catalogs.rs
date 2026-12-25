@@ -120,6 +120,31 @@ fn no_dash_like_character_anywhere_in_the_catalogs() {
     }
 }
 
+fn uses_a_retired_name(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("secret")
+        || text.contains("סודי")
+        || lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == "pin")
+}
+
+#[test]
+fn no_text_calls_the_setup_key_a_secret_or_the_personal_code_a_pin() {
+    for lang in ["he", "en"] {
+        let offenders: Vec<String> = leaves(lang)
+            .iter()
+            .filter(|(_, v)| v.as_str().is_some_and(uses_a_retired_name))
+            .map(|(k, _)| k.clone())
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "{lang}.json names the setup key or the personal code by a retired word: {}",
+            short(&offenders)
+        );
+    }
+}
+
 fn dash_like_lines(name: &str, text: &str, first_line: usize) -> Vec<String> {
     text.lines()
         .enumerate()

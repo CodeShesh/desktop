@@ -1,106 +1,604 @@
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use shesh_core::dto::{
+    AutolockDto, CodeDto, ConfigDto, DataDto, DeviceDto, DisconnectOutcome, DisconnectPreviewDto,
+    ImportItemDto, ImportParseDto, ImportResultDto, LinkPollDto, LinkStartDto, LinkStatusDto,
+    OtpauthFieldsDto, PendingLinkDto, PolicyStatusDto, StatusDto, SyncReport,
+};
+use shesh_core::dto::{CredentialInput, CredentialPatch};
+use shesh_core::{Core, CoreError, Http, HttpHeader, HttpRequest, Reauth};
 use tauri::State;
-use uuid::Uuid;
 
-use crate::totp;
-use crate::vault::{server_name_key, Credential, PendingEdits, Vault, VaultError};
+use crate::http::ReqwestHttp;
+use crate::main_window::{Gate, Show};
 
-const MIN_PASSWORD_LEN: usize = 8;
-const DEFAULT_ALGORITHM: &str = crate::portable::DEFAULT_ALGORITHM;
-const DEFAULT_DIGITS: u32 = crate::portable::DEFAULT_DIGITS;
-const DEFAULT_PERIOD: u64 = crate::portable::DEFAULT_PERIOD;
-const MAX_PERIOD: u64 = 120;
+pub const BACKGROUND_TICK_SECONDS: u64 = 30;
+
+const DEFAULT_SERVER_URL: &str = "https://shesh.net";
+const HTTP_CONNECT_TIMEOUT_SECS: u64 = 5;
+const UPDATE_CHECK_TIMEOUT_SECS: u64 = 15;
+const UPDATE_DOWNLOAD_TIMEOUT_SECS: u64 = 30 * 60;
+const UPDATE_READ_TIMEOUT_SECS: u64 = 60;
+const SKIPPED_ERR: &str = "operation_skipped";
+const CONFIG_SKIPPED_ERR: &str = "config_skipped";
+const NO_PENDING_LINK_ERR: &str = "no_pending_link";
+const LINK_OPEN_FAILED_ERR: &str = "link_open_failed";
+const IO_ERR: &str = "io_error";
 
 pub struct AppState {
-    pub vault: Mutex<Option<Vault>>,
+    pub core: Core,
+    pub http: ReqwestHttp,
     pub data_dir: PathBuf,
     pub vault_path: PathBuf,
     pub portable: bool,
     pub background: bool,
-    pub pending_link: Mutex<Option<PendingLink>>,
-    pub needs_reauth: Mutex<bool>,
     pub close_to_tray: Mutex<bool>,
-    pub update_base: Mutex<Option<String>>,
-    pub install: Mutex<Option<crate::install::InstallState>>,
-    pub last_server_contact: Mutex<u64>,
     pub autotype_target: Mutex<isize>,
-    pub net: Mutex<NetState>,
-    pub server_update_required: Mutex<bool>,
-    pub last_activity: Mutex<Option<std::time::Instant>>,
+    pub analytics: AnalyticsGate,
+    pub main_window_gate: Mutex<Gate>,
+    pub titlebar_rtl: AtomicBool,
 }
 
-#[derive(Default)]
-pub struct NetState {
-    pub sync: crate::sync::NetGate,
-    pub heartbeat: crate::sync::NetGate,
-    pub config: crate::sync::NetGate,
-    pub health: crate::sync::NetHealth,
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
-#[derive(Clone, Copy)]
-pub enum NetDuty {
-    Sync,
-    Heartbeat,
-    Config,
+fn code(e: CoreError) -> String {
+    e.code().to_string()
 }
 
-fn net_begin(state: &AppState, duty: NetDuty, forced: bool) -> bool {
-    let now = now_unix();
-    let Ok(mut g) = state.net.lock() else {
-        return false;
-    };
-    let gate = match duty {
-        NetDuty::Sync => &mut g.sync,
-        NetDuty::Heartbeat => &mut g.heartbeat,
-        NetDuty::Config => &mut g.config,
-    };
-    gate.try_begin(now, forced)
+async fn off_thread<T, F>(f: F) -> Result<T, String>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|_| "task_failed".to_string())
 }
 
-fn net_finish(state: &AppState, duty: NetDuty, reachable: bool) {
-    let now = now_unix();
-    let Ok(mut g) = state.net.lock() else {
-        return;
-    };
-    {
-        let gate = match duty {
-            NetDuty::Sync => &mut g.sync,
-            NetDuty::Heartbeat => &mut g.heartbeat,
-            NetDuty::Config => &mut g.config,
-        };
-        gate.finish(now, reachable);
+async fn with_core<T, F>(app: AppHandle, f: F) -> Result<T, String>
+where
+    F: FnOnce(&AppState) -> Result<T, CoreError> + Send + 'static,
+    T: Send + 'static,
+{
+    off_thread(move || f(&app.state::<AppState>()).map_err(code)).await?
+}
+
+async fn account_call<T, F>(app: AppHandle, f: F) -> Result<T, String>
+where
+    F: FnOnce(&AppState) -> Result<T, CoreError> + Send + 'static,
+    T: Send + 'static,
+{
+    off_thread(move || {
+        let state = app.state::<AppState>();
+        let out = f(&state).map_err(code);
+        announce_account_state(&app, &state);
+        out
+    })
+    .await?
+}
+
+pub fn announce_account_state(app: &AppHandle, state: &AppState) {
+    if let Ok(Some(unlinked)) = state.core.take_account_unlinked() {
+        let _ = app.emit("account-unlinked", unlinked);
     }
-    if reachable {
-        g.health = crate::sync::NetHealth::default();
+    let _ = app.emit("account-state", ());
+}
+
+pub fn background_tick(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.core.autolock_tick() {
+        let _ = app.emit_to("main", "vault-locked", ());
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        if state.core.heartbeat_tick(&state.http) {
+            announce_account_state(&handle, &state);
+        }
+    });
+}
+
+#[derive(Serialize)]
+pub struct VaultStatusDto {
+    #[serde(flatten)]
+    status: StatusDto,
+    portable: bool,
+}
+
+#[tauri::command]
+pub fn vault_status(state: State<'_, AppState>) -> Result<VaultStatusDto, String> {
+    Ok(VaultStatusDto {
+        status: state.core.vault_status().map_err(code)?,
+        portable: state.portable,
+    })
+}
+
+#[tauri::command]
+pub async fn vault_create(app: AppHandle, master_password: String) -> Result<(), String> {
+    with_core(app, move |s| s.core.vault_create(master_password)).await
+}
+
+#[tauri::command]
+pub async fn vault_unlock(app: AppHandle, master_password: String) -> Result<(), String> {
+    with_core(app, move |s| s.core.vault_unlock(master_password)).await
+}
+
+#[tauri::command]
+pub fn vault_lock(state: State<'_, AppState>) -> Result<(), String> {
+    state.core.vault_lock().map_err(code)
+}
+
+#[tauri::command]
+pub fn list_data(state: State<'_, AppState>) -> Result<DataDto, String> {
+    state.core.list_data().map_err(code)
+}
+
+#[tauri::command]
+pub fn codes_now(state: State<'_, AppState>) -> Result<Vec<CodeDto>, String> {
+    state.core.codes_now().map_err(code)
+}
+
+#[tauri::command]
+pub async fn credential_add(app: AppHandle, input: CredentialInput) -> Result<String, String> {
+    with_core(app, move |s| s.core.credential_add(input)).await
+}
+
+#[tauri::command]
+pub async fn credential_update(
+    app: AppHandle,
+    id: String,
+    patch: CredentialPatch,
+) -> Result<(), String> {
+    with_core(app, move |s| s.core.credential_update(id, patch)).await
+}
+
+#[tauri::command]
+pub async fn credential_delete(app: AppHandle, id: String) -> Result<(), String> {
+    with_core(app, move |s| s.core.credential_delete(id)).await
+}
+
+#[tauri::command]
+pub async fn credentials_bulk_folder(
+    app: AppHandle,
+    ids: Vec<String>,
+    folder_id: Option<String>,
+) -> Result<u32, String> {
+    with_core(app, move |s| s.core.credentials_bulk_folder(ids, folder_id)).await
+}
+
+#[tauri::command]
+pub async fn credentials_bulk_delete(app: AppHandle, ids: Vec<String>) -> Result<u32, String> {
+    with_core(app, move |s| s.core.credentials_bulk_delete(ids)).await
+}
+
+#[tauri::command]
+pub async fn credential_reveal(
+    app: AppHandle,
+    id: String,
+    master_password: String,
+) -> Result<String, String> {
+    with_core(app, move |s| {
+        s.core
+            .credential_reveal(id, Reauth::Password(master_password))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn folder_add(app: AppHandle, name: String) -> Result<String, String> {
+    with_core(app, move |s| s.core.folder_add(name)).await
+}
+
+#[tauri::command]
+pub async fn folder_rename(app: AppHandle, id: String, name: String) -> Result<(), String> {
+    with_core(app, move |s| s.core.folder_rename(id, name)).await
+}
+
+#[tauri::command]
+pub async fn folder_delete(app: AppHandle, id: String) -> Result<(), String> {
+    with_core(app, move |s| s.core.folder_delete(id)).await
+}
+
+#[tauri::command]
+pub async fn change_master_password(
+    app: AppHandle,
+    current: String,
+    new: String,
+) -> Result<(), String> {
+    with_core(app, move |s| {
+        s.core
+            .change_master_password(Reauth::Password(current), new)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn vault_export(
+    app: AppHandle,
+    master_password: String,
+    format: String,
+    path: String,
+    export_password: Option<String>,
+) -> Result<u32, String> {
+    with_core(app, move |s| {
+        let export =
+            s.core
+                .vault_export(Reauth::Password(master_password), format, export_password)?;
+        std::fs::write(&path, &export.content).map_err(|_| CoreError::new(IO_ERR))?;
+        Ok(export.count)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn policy_status(state: State<'_, AppState>) -> Result<PolicyStatusDto, String> {
+    state.core.policy_status().map_err(code)
+}
+
+#[tauri::command]
+pub fn autolock_get(state: State<'_, AppState>) -> Result<AutolockDto, String> {
+    state.core.autolock_get().map_err(code)
+}
+
+#[tauri::command]
+pub async fn autolock_set(app: AppHandle, minutes: i64) -> Result<AutolockDto, String> {
+    with_core(app, move |s| s.core.autolock_set(minutes)).await
+}
+
+#[tauri::command]
+pub fn activity_ping(state: State<'_, AppState>) {
+    state.core.activity_ping();
+}
+
+#[tauri::command]
+pub fn import_parse_text(
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<ImportParseDto, String> {
+    state.core.import_parse_text(text).map_err(code)
+}
+
+#[tauri::command]
+pub fn otpauth_link_fields(
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<Option<OtpauthFieldsDto>, String> {
+    state.core.otpauth_link_fields(text).map_err(code)
+}
+
+fn read_import_file(path: &str) -> Result<(Vec<u8>, String), CoreError> {
+    let bytes = std::fs::read(path).map_err(|_| CoreError::new(IO_ERR))?;
+    let file_name = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((bytes, file_name))
+}
+
+#[tauri::command]
+pub async fn import_parse_file(app: AppHandle, path: String) -> Result<ImportParseDto, String> {
+    with_core(app, move |s| {
+        let (bytes, file_name) = read_import_file(&path)?;
+        s.core.import_parse_bytes(bytes, file_name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_parse_encrypted_file(
+    app: AppHandle,
+    path: String,
+    password: String,
+) -> Result<ImportParseDto, String> {
+    with_core(app, move |s| {
+        let (bytes, _) = read_import_file(&path)?;
+        s.core.import_parse_encrypted(bytes, password)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn vault_import(
+    app: AppHandle,
+    items: Vec<ImportItemDto>,
+    skip_duplicates: bool,
+) -> Result<ImportResultDto, String> {
+    with_core(app, move |s| s.core.vault_import(items, skip_duplicates)).await
+}
+
+fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), CoreError> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| CoreError::new(LINK_OPEN_FAILED_ERR))
+}
+
+#[tauri::command]
+pub async fn link_start(
+    app: AppHandle,
+    server_url: Option<String>,
+) -> Result<LinkStartDto, String> {
+    let handle = app.clone();
+    account_call(app, move |s| {
+        let started = s.core.link_start(&s.http, server_url)?;
+        open_in_browser(&handle, &started.connect_url)?;
+        Ok(started)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn link_open(app: AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    account_call(app, move |s| {
+        let pending = s.core.pending_link()?.ok_or(NO_PENDING_LINK_ERR)?;
+        open_in_browser(&handle, &pending.connect_url)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn pending_link(state: State<'_, AppState>) -> Result<Option<PendingLinkDto>, String> {
+    state.core.pending_link().map_err(code)
+}
+
+#[tauri::command]
+pub async fn link_cancel(app: AppHandle) -> Result<(), String> {
+    account_call(app, |s| s.core.link_cancel()).await
+}
+
+#[tauri::command]
+pub async fn link_poll(app: AppHandle) -> Result<LinkPollDto, String> {
+    account_call(app, |s| s.core.link_poll(&s.http)).await
+}
+
+#[tauri::command]
+pub fn link_status(state: State<'_, AppState>) -> Result<LinkStatusDto, String> {
+    state.core.link_status().map_err(code)
+}
+
+#[tauri::command]
+pub async fn link_finalize(app: AppHandle) -> Result<LinkStatusDto, String> {
+    account_call(app, |s| s.core.link_finalize(&s.http)).await
+}
+
+#[tauri::command]
+pub fn disconnect_preview(state: State<'_, AppState>) -> Result<DisconnectPreviewDto, String> {
+    state.core.disconnect_preview().map_err(code)
+}
+
+#[tauri::command]
+pub async fn disconnect(
+    app: AppHandle,
+    preview: DisconnectPreviewDto,
+) -> Result<DisconnectOutcome, String> {
+    account_call(app, move |s| s.core.disconnect(&s.http, preview)).await
+}
+
+#[tauri::command]
+pub async fn sync_now(app: AppHandle, force: Option<bool>) -> Result<SyncReport, String> {
+    account_call(app, move |s| {
+        s.core.sync_now(&s.http, force.unwrap_or(false))
+    })
+    .await
+}
+
+fn json_answer(answer: Result<String, CoreError>) -> Result<serde_json::Value, CoreError> {
+    serde_json::from_str(&answer?).map_err(|_| CoreError::new("request_failed"))
+}
+
+#[tauri::command]
+pub async fn phones_list(app: AppHandle) -> Result<serde_json::Value, String> {
+    account_call(app, |s| json_answer(s.core.phones_list(&s.http))).await
+}
+
+#[tauri::command]
+pub async fn account_info(app: AppHandle) -> Result<serde_json::Value, String> {
+    account_call(app, |s| json_answer(s.core.account_info(&s.http))).await
+}
+
+#[tauri::command]
+pub async fn phone_update_pin(
+    app: AppHandle,
+    id: String,
+    pin: String,
+    password: String,
+) -> Result<serde_json::Value, String> {
+    account_call(app, move |s| {
+        json_answer(s.core.phone_update_pin(&s.http, id, pin, password))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn phone_reveal_pin(
+    app: AppHandle,
+    id: String,
+    password: String,
+) -> Result<serde_json::Value, String> {
+    account_call(app, move |s| {
+        json_answer(s.core.phone_reveal_pin(&s.http, id, password))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn phone_set_credentials(
+    app: AppHandle,
+    id: String,
+    csv: Option<String>,
+) -> Result<serde_json::Value, String> {
+    account_call(app, move |s| {
+        json_answer(s.core.phone_set_credentials(&s.http, id, csv))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn phone_assign(
+    app: AppHandle,
+    id: String,
+    add: Vec<String>,
+    remove: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    account_call(app, move |s| {
+        json_answer(s.core.phone_assign(&s.http, id, add, remove))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn devices_list(app: AppHandle) -> Result<Vec<DeviceDto>, String> {
+    account_call(app, |s| s.core.devices_list(&s.http)).await
+}
+
+#[tauri::command]
+pub async fn device_revoke(app: AppHandle, id: String) -> Result<(), String> {
+    account_call(app, move |s| s.core.device_revoke(&s.http, id)).await
+}
+
+pub struct AnalyticsGate {
+    fresh: bool,
+    carried_over: Mutex<bool>,
+}
+
+impl AnalyticsGate {
+    pub fn for_data_dir(data_dir: &Path) -> AnalyticsGate {
+        AnalyticsGate {
+            fresh: !data_dir.join("analytics.json").exists(),
+            carried_over: Mutex::new(false),
+        }
+    }
+
+    fn require_carry_over(&self, refused: &str) -> Result<(), CoreError> {
+        if self.carried_over.lock().map(|g| *g).unwrap_or(false) {
+            Ok(())
+        } else {
+            Err(refused.into())
+        }
+    }
+
+    fn carry_over(&self, core: &Core, old_enabled: Option<&str>) -> Result<bool, CoreError> {
+        if self.fresh && old_enabled.map(str::trim) == Some("0") {
+            core.analytics_set_enabled(false)?;
+        }
+        if let Ok(mut carried) = self.carried_over.lock() {
+            *carried = true;
+        }
+        core.analytics_enabled()
+    }
+
+    fn track(
+        &self,
+        core: &Core,
+        name: String,
+        data: HashMap<String, u64>,
+        screen: String,
+    ) -> Result<(), CoreError> {
+        self.require_carry_over(SKIPPED_ERR)?;
+        core.analytics_track(name, data, screen)
+    }
+
+    fn flush(&self, core: &Core, http: &dyn Http) -> Result<(), CoreError> {
+        self.require_carry_over(SKIPPED_ERR)?;
+        require_unlocked(core, SKIPPED_ERR)?;
+        core.analytics_flush(http)
+    }
+
+    fn set_enabled(&self, core: &Core, enabled: bool) -> Result<bool, CoreError> {
+        self.require_carry_over(SKIPPED_ERR)?;
+        core.analytics_set_enabled(enabled)?;
+        core.analytics_enabled()
+    }
+
+    fn fetch_config(&self, core: &Core, http: &dyn Http) -> Result<ConfigDto, CoreError> {
+        self.require_carry_over(CONFIG_SKIPPED_ERR)?;
+        require_unlocked(core, CONFIG_SKIPPED_ERR)?;
+        core.fetch_config(http)
+    }
+}
+
+fn require_unlocked(core: &Core, refused: &str) -> Result<(), CoreError> {
+    if core.vault_status()?.unlocked {
+        Ok(())
     } else {
-        g.health.offline = true;
-        g.health.consecutive_failures = g.health.consecutive_failures.saturating_add(1);
-        let next = g.sync.next_allowed_at().max(g.heartbeat.next_allowed_at());
-        g.health.next_retry_at = if next > now { next } else { 0 };
+        Err(refused.into())
     }
 }
 
-fn net_observe(state: &AppState, reachable: bool) {
-    let Ok(mut g) = state.net.lock() else {
-        return;
-    };
-    if reachable {
-        g.health = crate::sync::NetHealth::default();
-    } else {
-        g.health.offline = true;
+#[tauri::command]
+pub async fn analytics_carry_over(
+    app: AppHandle,
+    old_enabled: Option<String>,
+) -> Result<bool, String> {
+    with_core(app, move |s| {
+        s.analytics.carry_over(&s.core, old_enabled.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn analytics_track(
+    app: AppHandle,
+    name: String,
+    data: Option<HashMap<String, u64>>,
+    screen: Option<String>,
+) -> Result<(), String> {
+    with_core(app, move |s| {
+        s.analytics.track(
+            &s.core,
+            name,
+            data.unwrap_or_default(),
+            screen.unwrap_or_default(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn analytics_flush(app: AppHandle) -> Result<(), String> {
+    with_core(app, |s| s.analytics.flush(&s.core, &s.http)).await
+}
+
+#[tauri::command]
+pub async fn analytics_set_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    with_core(app, move |s| s.analytics.set_enabled(&s.core, enabled)).await
+}
+
+#[tauri::command]
+pub fn analytics_enabled(state: State<'_, AppState>) -> Result<bool, String> {
+    state.core.analytics_enabled().map_err(code)
+}
+
+#[tauri::command]
+pub async fn fetch_desktop_config(app: AppHandle) -> Result<ConfigDto, String> {
+    with_core(app, |s| s.analytics.fetch_config(&s.core, &s.http)).await
+}
+
+fn trim_origin_slashes(value: &str) -> String {
+    let keep = value.find("://").map(|i| i + 3).unwrap_or(0);
+    format!("{}{}", &value[..keep], value[keep..].trim_end_matches('/'))
+}
+
+fn normalize_server(server_url: Option<String>) -> String {
+    match server_url {
+        Some(s) if !s.trim().is_empty() => trim_origin_slashes(s.trim()),
+        _ => DEFAULT_SERVER_URL.to_string(),
     }
 }
 
-fn net_health(state: &AppState) -> crate::sync::NetHealth {
-    state
-        .net
-        .lock()
-        .map(|g| g.health.clone())
-        .unwrap_or_default()
+fn join(server: &str, path: &str) -> String {
+    format!("{}{}", trim_origin_slashes(server), path)
 }
 
 pub struct TrayState {
@@ -144,582 +642,6 @@ pub fn shutdown_tray(app: &AppHandle) {
     }
 }
 
-pub struct PendingLink {
-    pub server_url: String,
-    pub token: String,
-    pub access_token: Option<String>,
-    pub email: Option<String>,
-    pub language: Option<String>,
-    pub install_id: String,
-    pub transport_private_key: String,
-    pub transport_public_key: String,
-    pub transport_server_public_key: Option<String>,
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn map_vault_err(e: VaultError) -> String {
-    match e {
-        VaultError::FileExists => "vault_exists",
-        VaultError::FileNotFound => "vault_not_found",
-        VaultError::WrongPasswordOrCorrupt => "wrong_password",
-        VaultError::Corrupt => "corrupt_vault",
-        VaultError::NotFound => "not_found",
-        VaultError::ReadOnly => "credential_read_only",
-        VaultError::FolderNameTooLong => "folder_name_too_long",
-        VaultError::FolderNameTaken => "folder_name_taken",
-        VaultError::Kdf => "kdf_error",
-        VaultError::Crypto => "crypto_error",
-        VaultError::Serialization => "serialization_error",
-        VaultError::Io(_) => "io_error",
-    }
-    .to_string()
-}
-
-fn lock_state(state: &AppState) -> Result<std::sync::MutexGuard<'_, Option<Vault>>, String> {
-    state.vault.lock().map_err(|_| "lock_error".to_string())
-}
-
-fn touch_activity(state: &AppState) {
-    if let Ok(mut last) = state.last_activity.lock() {
-        *last = Some(std::time::Instant::now());
-    }
-}
-
-fn clear_activity(state: &AppState) {
-    if let Ok(mut last) = state.last_activity.lock() {
-        *last = None;
-    }
-}
-
-#[derive(Serialize)]
-pub struct StatusDto {
-    exists: bool,
-    unlocked: bool,
-    portable: bool,
-    data_dir: String,
-}
-
-#[derive(Serialize)]
-pub struct CredentialDto {
-    id: Uuid,
-    label: String,
-    account: Option<String>,
-    algorithm: String,
-    digits: u32,
-    period: u64,
-    folder_ids: Vec<Uuid>,
-    logo: Option<String>,
-    server_id: Option<String>,
-    is_shared: bool,
-    shared_by: Option<String>,
-    collection_ids: Vec<String>,
-}
-
-impl CredentialDto {
-    fn from_cred(c: &Credential) -> Self {
-        CredentialDto {
-            id: c.id,
-            label: c.label.clone(),
-            account: c.account.clone(),
-            algorithm: c.algorithm.clone(),
-            digits: c.digits,
-            period: c.period,
-            folder_ids: c.folder_ids.clone(),
-            logo: c.logo.clone(),
-            server_id: c.server_id.clone(),
-            is_shared: c.is_shared,
-            shared_by: c.shared_by.clone(),
-            collection_ids: c.collection_ids.clone(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-pub struct FolderDto {
-    id: Uuid,
-    name: String,
-    position: i32,
-}
-
-#[derive(Serialize)]
-pub struct CollectionDto {
-    id: String,
-    name: String,
-}
-
-#[derive(Serialize)]
-pub struct DataDto {
-    credentials: Vec<CredentialDto>,
-    folders: Vec<FolderDto>,
-    collections: Vec<CollectionDto>,
-    organization_name: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct CodeDto {
-    id: Uuid,
-    code: String,
-    next_code: String,
-    seconds_remaining: u64,
-    period: u64,
-}
-
-#[derive(Deserialize)]
-pub struct CredentialInput {
-    label: String,
-    #[serde(default)]
-    account: Option<String>,
-    secret_base32: String,
-    #[serde(default)]
-    algorithm: Option<String>,
-    #[serde(default)]
-    digits: Option<u32>,
-    #[serde(default)]
-    period: Option<u64>,
-    #[serde(default)]
-    folder_ids: Option<Vec<Uuid>>,
-    #[serde(default)]
-    logo: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct CredentialPatch {
-    #[serde(default)]
-    label: Option<String>,
-    #[serde(default)]
-    account: Option<String>,
-    #[serde(default)]
-    secret_base32: Option<String>,
-    #[serde(default)]
-    algorithm: Option<String>,
-    #[serde(default)]
-    digits: Option<u32>,
-    #[serde(default)]
-    period: Option<u64>,
-    #[serde(default)]
-    folder_ids: Option<Vec<Uuid>>,
-    #[serde(default)]
-    logo: Option<String>,
-}
-
-fn normalize_account(account: Option<String>) -> Option<String> {
-    account.and_then(|a| {
-        let t = a.trim().to_string();
-        if t.is_empty() {
-            None
-        } else {
-            Some(t)
-        }
-    })
-}
-
-fn normalize_logo(logo: Option<String>) -> Option<String> {
-    logo.and_then(|l| {
-        let t = l.trim().to_lowercase();
-        if t.is_empty() || t == "generic" {
-            None
-        } else {
-            Some(t)
-        }
-    })
-}
-
-fn validate_secret(secret: &str, algorithm: &str, digits: u32, period: u64) -> Result<(), String> {
-    if !matches!(
-        algorithm.to_ascii_uppercase().as_str(),
-        "SHA1" | "SHA256" | "SHA512"
-    ) {
-        return Err("invalid_totp_algorithm".to_string());
-    }
-    if !(6..=8).contains(&digits) {
-        return Err("invalid_totp_digits".to_string());
-    }
-    if !(1..=MAX_PERIOD).contains(&period) {
-        return Err("invalid_totp_period".to_string());
-    }
-    totp::generate(secret, algorithm, digits, period, now_unix())
-        .map(|_| ())
-        .map_err(|_| "invalid_secret".to_string())
-}
-
-#[tauri::command]
-pub fn vault_status(state: State<'_, AppState>) -> Result<StatusDto, String> {
-    let guard = lock_state(&state)?;
-    Ok(StatusDto {
-        exists: state.vault_path.exists(),
-        unlocked: guard.is_some(),
-        portable: state.portable,
-        data_dir: state.data_dir.to_string_lossy().to_string(),
-    })
-}
-
-#[tauri::command]
-pub fn vault_create(state: State<'_, AppState>, master_password: String) -> Result<(), String> {
-    if master_password.chars().count() < MIN_PASSWORD_LEN {
-        return Err("password_too_short".to_string());
-    }
-    let install = ensure_install(&state);
-    let mut guard = lock_state(&state)?;
-    let vault = Vault::create_with_install(&state.vault_path, &master_password, Some(install))
-        .map_err(map_vault_err)?;
-    *guard = Some(vault);
-    drop(guard);
-    touch_activity(&state);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn vault_unlock(state: State<'_, AppState>, master_password: String) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    let mut vault = Vault::unlock(&state.vault_path, &master_password).map_err(map_vault_err)?;
-    let usable_policy =
-        crate::policy::usable_stored_policy(vault.client_policy().cloned(), vault.linked_user_id());
-    vault.set_client_policy(usable_policy);
-    *guard = Some(vault);
-    drop(guard);
-    touch_activity(&state);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn vault_lock(state: State<'_, AppState>) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    *guard = None;
-    drop(guard);
-    clear_activity(&state);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn list_data(state: State<'_, AppState>) -> Result<DataDto, String> {
-    let guard = lock_state(&state)?;
-    let vault = guard.as_ref().ok_or("locked")?;
-
-    if vault.codes_locked(now_unix() as i64) {
-        return Ok(DataDto {
-            credentials: Vec::new(),
-            folders: Vec::new(),
-            collections: Vec::new(),
-            organization_name: vault.linked_org_name().map(|s| s.to_string()),
-        });
-    }
-
-    let credentials = vault
-        .list_credentials()
-        .iter()
-        .map(|c| CredentialDto::from_cred(c))
-        .collect();
-
-    let mut folders: Vec<FolderDto> = vault
-        .list_folders()
-        .iter()
-        .map(|f| FolderDto {
-            id: f.id,
-            name: f.name.clone(),
-            position: f.position,
-        })
-        .collect();
-    folders.sort_by_key(|f| f.position);
-
-    let collections: Vec<CollectionDto> = vault
-        .org_collections()
-        .iter()
-        .map(|c| CollectionDto {
-            id: c.id.clone(),
-            name: c.name.clone(),
-        })
-        .collect();
-
-    Ok(DataDto {
-        credentials,
-        folders,
-        collections,
-        organization_name: vault.linked_org_name().map(|s| s.to_string()),
-    })
-}
-
-#[tauri::command]
-pub fn codes_now(state: State<'_, AppState>) -> Result<Vec<CodeDto>, String> {
-    let guard = lock_state(&state)?;
-    let vault = guard.as_ref().ok_or("locked")?;
-    let now = now_unix();
-    if vault.codes_locked(now as i64) {
-        return Ok(Vec::new());
-    }
-
-    let mut out = Vec::new();
-    for c in vault.list_credentials() {
-        let code = totp::generate(&c.secret_base32, &c.algorithm, c.digits, c.period, now)
-            .unwrap_or_else(|_| "-".repeat(c.digits as usize));
-        let next_code = totp::generate(
-            &c.secret_base32,
-            &c.algorithm,
-            c.digits,
-            c.period,
-            now + c.period,
-        )
-        .unwrap_or_else(|_| "-".repeat(c.digits as usize));
-        out.push(CodeDto {
-            id: c.id,
-            code,
-            next_code,
-            seconds_remaining: totp::seconds_remaining(c.period, now),
-            period: c.period,
-        });
-    }
-    Ok(out)
-}
-
-pub(crate) fn credential_quota_left(vault: &Vault) -> Option<usize> {
-    if !vault.is_linked() {
-        return None;
-    }
-    crate::sync::credential_quota_remaining(
-        vault.list_credentials().len(),
-        vault.plan_max_credentials(),
-    )
-}
-
-#[tauri::command]
-pub fn credential_add(state: State<'_, AppState>, input: CredentialInput) -> Result<Uuid, String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-
-    if credential_quota_left(vault) == Some(0) {
-        return Err("credential_limit_reached".to_string());
-    }
-
-    let label = input.label.trim().to_string();
-    if label.is_empty() {
-        return Err("label_required".to_string());
-    }
-    let secret = input.secret_base32.trim().to_string();
-    if secret.is_empty() {
-        return Err("secret_required".to_string());
-    }
-    let algorithm = input
-        .algorithm
-        .unwrap_or_else(|| DEFAULT_ALGORITHM.to_string());
-    let digits = input.digits.unwrap_or(DEFAULT_DIGITS);
-    let period = input.period.unwrap_or(DEFAULT_PERIOD);
-
-    validate_secret(&secret, &algorithm, digits, period)?;
-
-    let cred = Credential {
-        id: Uuid::nil(),
-        label,
-        account: normalize_account(input.account),
-        secret_base32: secret,
-        algorithm,
-        digits,
-        period,
-        folder_ids: input.folder_ids.unwrap_or_default(),
-        logo: normalize_logo(input.logo),
-        server_id: None,
-        created_at: 0,
-        updated_at: 0,
-        deleted: false,
-        is_shared: false,
-        shared_by: None,
-        collection_ids: Vec::new(),
-        server_revision: None,
-        pending: PendingEdits::default(),
-    };
-    let id = vault.add_credential(cred);
-    vault.save().map_err(map_vault_err)?;
-    Ok(id)
-}
-
-#[tauri::command]
-pub fn credential_update(
-    state: State<'_, AppState>,
-    id: Uuid,
-    patch: CredentialPatch,
-) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-
-    let current = vault.get_credential(id).ok_or("not_found")?;
-
-    if current.is_shared {
-        let changed_label = patch
-            .label
-            .as_deref()
-            .is_some_and(|l| l.trim() != current.label.trim());
-        let changed_account = patch.account.as_deref().is_some_and(|a| {
-            normalize_account(Some(a.to_string())).as_deref() != current.account.as_deref()
-        });
-        let changed_secret = patch
-            .secret_base32
-            .as_deref()
-            .is_some_and(|s| s.trim() != current.secret_base32);
-        let changed_logo = patch.logo.is_some()
-            && normalize_logo(patch.logo.clone()).as_deref() != current.logo.as_deref();
-        let changed_params = patch
-            .algorithm
-            .as_deref()
-            .is_some_and(|a| a != current.algorithm)
-            || patch.digits.is_some_and(|d| d != current.digits)
-            || patch.period.is_some_and(|p| p != current.period);
-        if changed_label || changed_account || changed_secret || changed_logo || changed_params {
-            return Err("credential_read_only".to_string());
-        }
-    }
-
-    let eff_algorithm = patch
-        .algorithm
-        .clone()
-        .unwrap_or_else(|| current.algorithm.clone());
-    let eff_digits = patch.digits.unwrap_or(current.digits);
-    let eff_period = patch.period.unwrap_or(current.period);
-    if patch.period.is_some_and(|p| p != current.period) && !(1..=MAX_PERIOD).contains(&eff_period)
-    {
-        return Err("invalid_totp_period".to_string());
-    }
-    if let Some(secret) = patch.secret_base32.as_ref() {
-        let secret = secret.trim();
-        if secret.is_empty() {
-            return Err("secret_required".to_string());
-        }
-        validate_secret(secret, &eff_algorithm, eff_digits, eff_period)?;
-    }
-
-    vault
-        .update_credential(id, |c| {
-            if let Some(label) = patch.label {
-                c.label = label.trim().to_string();
-            }
-            if let Some(account) = patch.account {
-                c.account = normalize_account(Some(account));
-            }
-            if let Some(secret) = patch.secret_base32 {
-                c.secret_base32 = secret.trim().to_string();
-            }
-            if let Some(algorithm) = patch.algorithm {
-                c.algorithm = algorithm;
-            }
-            if let Some(digits) = patch.digits {
-                c.digits = digits;
-            }
-            if let Some(period) = patch.period {
-                c.period = period;
-            }
-            if let Some(folder_ids) = patch.folder_ids {
-                c.folder_ids = folder_ids;
-            }
-            if patch.logo.is_some() {
-                c.logo = normalize_logo(patch.logo);
-            }
-        })
-        .map_err(map_vault_err)?;
-    vault.save().map_err(map_vault_err)?;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn credential_delete(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    vault.remove_credential(id).map_err(map_vault_err)?;
-    vault.save().map_err(map_vault_err)?;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn credentials_bulk_folder(
-    state: State<'_, AppState>,
-    ids: Vec<Uuid>,
-    folder_id: Option<Uuid>,
-) -> Result<usize, String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    let changed = vault.bulk_set_folder(&ids, folder_id);
-    if changed > 0 {
-        vault.save().map_err(map_vault_err)?;
-    }
-    Ok(changed)
-}
-
-#[tauri::command]
-pub fn credentials_bulk_delete(
-    state: State<'_, AppState>,
-    ids: Vec<Uuid>,
-) -> Result<usize, String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    let changed = vault.bulk_remove_credentials(&ids);
-    if changed > 0 {
-        vault.save().map_err(map_vault_err)?;
-    }
-    Ok(changed)
-}
-
-#[tauri::command]
-pub fn credential_reveal(
-    state: State<'_, AppState>,
-    id: Uuid,
-    master_password: String,
-) -> Result<String, String> {
-    let guard = lock_state(&state)?;
-    let vault = guard.as_ref().ok_or("locked")?;
-
-    Vault::unlock(&state.vault_path, &master_password).map_err(map_vault_err)?;
-
-    if vault.codes_locked(now_unix() as i64) {
-        return Err(SERVER_CHECK_ERR.to_string());
-    }
-
-    let cred = vault.get_credential(id).ok_or("not_found")?;
-    Ok(cred.secret_base32.clone())
-}
-
-#[tauri::command]
-pub fn folder_add(state: State<'_, AppState>, name: String) -> Result<Uuid, String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    let name = server_name_key(&name).to_string();
-    if name.is_empty() {
-        return Err("folder_name_empty".to_string());
-    }
-    vault
-        .check_folder_name(&name, None)
-        .map_err(map_vault_err)?;
-    let id = vault.add_folder(name);
-    vault.save().map_err(map_vault_err)?;
-    Ok(id)
-}
-
-#[tauri::command]
-pub fn folder_rename(state: State<'_, AppState>, id: Uuid, name: String) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    let name = server_name_key(&name).to_string();
-    if name.is_empty() {
-        return Err("folder_name_empty".to_string());
-    }
-    vault
-        .check_folder_name(&name, Some(id))
-        .map_err(map_vault_err)?;
-    vault.rename_folder(id, name).map_err(map_vault_err)?;
-    vault.save().map_err(map_vault_err)?;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn folder_delete(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    vault.remove_folder(id).map_err(map_vault_err)?;
-    vault.save().map_err(map_vault_err)?;
-    Ok(())
-}
-
 #[tauri::command]
 pub fn clipboard_read_text() -> Result<String, String> {
     use arboard::Clipboard;
@@ -754,7 +676,7 @@ pub fn clipboard_clear_if_matches(expected: String) -> Result<(), String> {
 #[tauri::command]
 pub fn qr_from_image_path(path: String) -> Result<Vec<String>, String> {
     let bytes = std::fs::read(&path).map_err(|_| "io_error".to_string())?;
-    crate::qr::decode_qr_from_bytes(&bytes).map_err(|_| "qr_decode_failed".to_string())
+    shesh_core::qr::decode_qr_from_bytes(&bytes).map_err(|_| "qr_decode_failed".to_string())
 }
 
 #[tauri::command]
@@ -772,7 +694,7 @@ fn scan_screens_blocking() -> Result<Vec<String>, String> {
             Err(_) => continue,
         };
         if let Ok(mut payloads) =
-            crate::qr::decode_qr_from_rgba(image.width(), image.height(), image.as_raw())
+            shesh_core::qr::decode_qr_from_rgba(image.width(), image.height(), image.as_raw())
         {
             out.append(&mut payloads);
         }
@@ -787,2261 +709,8 @@ pub fn qr_from_clipboard_image() -> Result<Vec<String>, String> {
     let img = clipboard
         .get_image()
         .map_err(|_| "clipboard_no_image".to_string())?;
-    crate::qr::decode_qr_from_rgba(img.width as u32, img.height as u32, &img.bytes)
+    shesh_core::qr::decode_qr_from_rgba(img.width as u32, img.height as u32, &img.bytes)
         .map_err(|_| "qr_decode_failed".to_string())
-}
-
-#[tauri::command]
-pub fn change_master_password(
-    state: State<'_, AppState>,
-    current: String,
-    new: String,
-) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-
-    Vault::unlock(&state.vault_path, &current).map_err(map_vault_err)?;
-
-    if new.chars().count() < MIN_PASSWORD_LEN {
-        return Err("password_too_short".to_string());
-    }
-    vault.change_master_password(&new).map_err(map_vault_err)?;
-    Ok(())
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct ImportItemDto {
-    pub label: String,
-    pub account: Option<String>,
-    pub secret_base32: String,
-    pub logo: Option<String>,
-    #[serde(default)]
-    pub tags: Vec<String>,
-    #[serde(default)]
-    pub algorithm: Option<String>,
-    #[serde(default)]
-    pub digits: Option<u32>,
-    #[serde(default)]
-    pub period: Option<u64>,
-}
-
-impl From<crate::portable::ImportItem> for ImportItemDto {
-    fn from(i: crate::portable::ImportItem) -> Self {
-        ImportItemDto {
-            label: i.label,
-            account: i.account,
-            secret_base32: i.secret_base32,
-            logo: i.logo,
-            tags: i.tags,
-            algorithm: i.algorithm,
-            digits: i.digits,
-            period: i.period,
-        }
-    }
-}
-
-#[derive(Serialize)]
-pub struct ImportResultDto {
-    pub imported: u32,
-    pub skipped: u32,
-    pub folders_created: u32,
-    pub limit_skipped: u32,
-    pub limit_max: Option<i64>,
-}
-
-#[tauri::command]
-pub fn vault_export(
-    state: State<'_, AppState>,
-    master_password: String,
-    format: String,
-    path: String,
-    export_password: Option<String>,
-) -> Result<u32, String> {
-    let guard = lock_state(&state)?;
-    let vault = guard.as_ref().ok_or("locked")?;
-
-    if crate::policy::forbids_export(vault.client_policy()) {
-        return Err("export_forbidden_by_org".to_string());
-    }
-
-    Vault::unlock(&state.vault_path, &master_password).map_err(map_vault_err)?;
-
-    let creds = vault.list_credentials();
-    let content = match format.as_str() {
-        "aegis-encrypted" => {
-            let password = export_password.unwrap_or_default();
-            crate::portable::export_aegis_encrypted(&creds, &password)
-                .map_err(|e| e.code().to_string())?
-        }
-        "json" => crate::portable::export_json(&creds),
-        "uri" => crate::portable::export_uris(&creds),
-        "csv" => crate::portable::export_csv(&creds),
-        _ => return Err("invalid_export_format".to_string()),
-    };
-
-    std::fs::write(&path, content.as_bytes()).map_err(|_| "io_error".to_string())?;
-    Ok(creds.len() as u32)
-}
-
-fn set_server_update_required(state: &AppState, value: bool) {
-    if let Ok(mut g) = state.server_update_required.lock() {
-        *g = value;
-    }
-}
-
-fn server_update_required(state: &AppState) -> bool {
-    state
-        .server_update_required
-        .lock()
-        .map(|g| *g)
-        .unwrap_or(false)
-}
-
-#[derive(Serialize, Default)]
-pub struct PolicyStatusDto {
-    locked: bool,
-    managed: bool,
-    org_name: String,
-    policy_version: i64,
-    fail_closed: bool,
-    require_account_link: bool,
-    require_passcode: bool,
-    forbid_export: bool,
-    max_autolock_minutes: Option<i64>,
-    min_app_version: Option<String>,
-    require_server_check: bool,
-    offline_grace_hours: Option<u32>,
-    last_server_check: Option<i64>,
-    codes_locked: bool,
-    server_denied: bool,
-    update_required: bool,
-    current_version: String,
-}
-
-fn policy_status_for(state: &AppState) -> Result<PolicyStatusDto, String> {
-    let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let server_says_update = server_update_required(state);
-    let guard = lock_state(state)?;
-    let vault = match guard.as_ref() {
-        Some(v) => v,
-        None => {
-            return Ok(PolicyStatusDto {
-                locked: true,
-                update_required: server_says_update,
-                current_version,
-                ..Default::default()
-            })
-        }
-    };
-
-    let stored = vault.client_policy();
-    let policies = crate::policy::effective_policies(stored);
-    let payload = stored.and_then(|s| s.payload.as_ref());
-    Ok(PolicyStatusDto {
-        locked: false,
-        managed: policies.is_some(),
-        org_name: payload.map(|p| p.org_name.clone()).unwrap_or_default(),
-        policy_version: payload.map(|p| p.policy_version).unwrap_or(0),
-        fail_closed: stored.map(|s| s.fail_closed).unwrap_or(false),
-        require_account_link: policies
-            .as_ref()
-            .map(|p| p.require_account_link)
-            .unwrap_or(false),
-        require_passcode: policies
-            .as_ref()
-            .map(|p| p.require_passcode)
-            .unwrap_or(false),
-        forbid_export: policies.as_ref().map(|p| p.forbid_export).unwrap_or(false),
-        max_autolock_minutes: policies.as_ref().and_then(|p| p.max_autolock_minutes),
-        min_app_version: policies.as_ref().and_then(|p| p.min_app_version.clone()),
-        require_server_check: policies
-            .as_ref()
-            .map(|p| p.require_server_check)
-            .unwrap_or(false),
-        offline_grace_hours: policies.as_ref().and_then(|p| p.offline_grace_hours),
-        last_server_check: vault.last_server_check(),
-        codes_locked: vault.codes_locked(now_unix() as i64),
-        server_denied: vault.server_denied(),
-        update_required: server_says_update
-            || crate::policy::update_required(stored, &current_version),
-        current_version,
-    })
-}
-
-#[tauri::command]
-pub fn policy_status(state: State<'_, AppState>) -> Result<PolicyStatusDto, String> {
-    policy_status_for(&state)
-}
-
-#[derive(Serialize)]
-pub struct AutolockDto {
-    minutes: i64,
-    ceiling: Option<i64>,
-}
-
-fn autolock_dto(vault: &Vault) -> AutolockDto {
-    AutolockDto {
-        minutes: vault.autolock_minutes(),
-        ceiling: crate::policy::autolock_ceiling(vault.client_policy()),
-    }
-}
-
-#[tauri::command]
-pub fn autolock_get(state: State<'_, AppState>) -> Result<AutolockDto, String> {
-    let guard = lock_state(&state)?;
-    let vault = guard.as_ref().ok_or("locked")?;
-    Ok(autolock_dto(vault))
-}
-
-#[tauri::command]
-pub fn autolock_set(state: State<'_, AppState>, minutes: i64) -> Result<AutolockDto, String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    vault.set_autolock_minutes(minutes);
-    vault.save().map_err(map_vault_err)?;
-    Ok(autolock_dto(vault))
-}
-
-#[tauri::command]
-pub fn activity_ping(state: State<'_, AppState>) {
-    touch_activity(&state);
-}
-
-pub fn autolock_watchdog_tick(app: &AppHandle) {
-    let Some(state) = app.try_state::<AppState>() else {
-        return;
-    };
-    let Ok(mut guard) = state.vault.lock() else {
-        return;
-    };
-    let Some(vault) = guard.as_ref() else {
-        return;
-    };
-    let minutes = vault.autolock_minutes();
-
-    let now = std::time::Instant::now();
-    let idle = {
-        let Ok(mut last) = state.last_activity.lock() else {
-            return;
-        };
-        match *last {
-            Some(at) => now.saturating_duration_since(at),
-            None => {
-                *last = Some(now);
-                return;
-            }
-        }
-    };
-
-    if !crate::autolock::should_lock(idle, minutes) {
-        return;
-    }
-
-    *guard = None;
-    drop(guard);
-    clear_activity(&state);
-
-    use tauri::Emitter;
-    let _ = app.emit_to("main", "vault-locked", ());
-}
-
-#[tauri::command]
-pub fn import_parse_text(text: String) -> Result<Vec<ImportItemDto>, String> {
-    Ok(crate::portable::parse_import(&text)
-        .into_iter()
-        .map(Into::into)
-        .collect())
-}
-
-#[derive(Serialize, Debug, PartialEq)]
-pub struct OtpauthFieldsDto {
-    label: String,
-    account: String,
-    secret_base32: String,
-    algorithm: String,
-    digits: u32,
-    period: u64,
-}
-
-#[tauri::command]
-pub fn otpauth_link_fields(text: String) -> Result<Option<OtpauthFieldsDto>, String> {
-    let Some(link) = crate::portable::read_otpauth_uri(text.trim()) else {
-        return Ok(None);
-    };
-    let algorithm = link.algorithm.map_or_else(
-        || crate::portable::DEFAULT_ALGORITHM.to_string(),
-        |a| a.trim().to_ascii_uppercase(),
-    );
-    let digits = match link.digits {
-        Some(d) => d
-            .trim()
-            .parse()
-            .map_err(|_| "invalid_totp_digits".to_string())?,
-        None => crate::portable::DEFAULT_DIGITS,
-    };
-    let period = match link.period {
-        Some(p) => p
-            .trim()
-            .parse()
-            .map_err(|_| "invalid_totp_period".to_string())?,
-        None => crate::portable::DEFAULT_PERIOD,
-    };
-    validate_secret(&link.secret, &algorithm, digits, period)?;
-    Ok(Some(OtpauthFieldsDto {
-        label: link.label,
-        account: link.account,
-        secret_base32: link.secret,
-        algorithm,
-        digits,
-        period,
-    }))
-}
-
-#[tauri::command]
-pub fn import_parse_file(path: String) -> Result<Vec<ImportItemDto>, String> {
-    let is_image = std::path::Path::new(&path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| {
-            matches!(
-                e.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
-            )
-        })
-        .unwrap_or(false);
-
-    if is_image {
-        let bytes = std::fs::read(&path).map_err(|_| "io_error".to_string())?;
-        let payloads =
-            crate::qr::decode_qr_from_bytes(&bytes).map_err(|_| "qr_decode_failed".to_string())?;
-        return Ok(import_parse_payloads(&payloads));
-    }
-
-    let content = std::fs::read_to_string(&path).map_err(|_| "io_error".to_string())?;
-    if crate::portable::is_aegis_encrypted(&content) {
-        return Err("import_password_required".to_string());
-    }
-    Ok(crate::portable::parse_import(&content)
-        .into_iter()
-        .map(Into::into)
-        .collect())
-}
-
-#[tauri::command]
-pub fn import_parse_encrypted_file(
-    path: String,
-    password: String,
-) -> Result<Vec<ImportItemDto>, String> {
-    let content = std::fs::read_to_string(&path).map_err(|_| "io_error".to_string())?;
-    Ok(crate::portable::parse_aegis_encrypted(&content, &password)
-        .map_err(|e| e.code().to_string())?
-        .into_iter()
-        .map(Into::into)
-        .collect())
-}
-
-fn import_parse_payloads(payloads: &[String]) -> Vec<ImportItemDto> {
-    crate::portable::parse_import(&payloads.join("\n"))
-        .into_iter()
-        .map(Into::into)
-        .collect()
-}
-
-#[tauri::command]
-pub fn vault_import(
-    state: State<'_, AppState>,
-    items: Vec<ImportItemDto>,
-    skip_duplicates: bool,
-) -> Result<ImportResultDto, String> {
-    let mut guard = lock_state(&state)?;
-    let vault = guard.as_mut().ok_or("locked")?;
-    let quota = credential_quota_left(vault);
-    let max = if quota.is_some() {
-        vault.plan_max_credentials()
-    } else {
-        None
-    };
-    import_into_vault(vault, items, skip_duplicates, quota, max)
-}
-
-pub(crate) fn import_into_vault(
-    vault: &mut Vault,
-    items: Vec<ImportItemDto>,
-    skip_duplicates: bool,
-    quota: Option<usize>,
-    limit_max: Option<i64>,
-) -> Result<ImportResultDto, String> {
-    let mut seen: HashSet<(String, String)> = HashSet::new();
-    for c in vault.list_credentials() {
-        seen.insert((
-            c.secret_base32.replace(' ', "").to_uppercase(),
-            c.label.trim().to_lowercase(),
-        ));
-    }
-
-    let mut tag_folders: HashMap<String, Uuid> = HashMap::new();
-    let mut folders_created = 0u32;
-    let wanted_tags: Vec<String> = {
-        let mut seen_tags: HashSet<String> = HashSet::new();
-        let mut out = Vec::new();
-        for item in &items {
-            for tag in &item.tags {
-                let tag = server_name_key(tag);
-                if !tag.is_empty() && seen_tags.insert(tag.to_string()) {
-                    out.push(tag.to_string());
-                }
-            }
-        }
-        out
-    };
-    if !wanted_tags.is_empty() {
-        let existing: Vec<(String, Uuid)> = vault
-            .list_folders()
-            .iter()
-            .map(|f| (f.name.clone(), f.id))
-            .collect();
-        for tag in &wanted_tags {
-            match existing
-                .iter()
-                .find(|(name, _)| server_name_key(name) == tag)
-            {
-                Some((_, id)) => {
-                    tag_folders.insert(tag.clone(), *id);
-                }
-                None => {
-                    let id = vault.add_folder(tag.clone());
-                    tag_folders.insert(tag.clone(), id);
-                    folders_created += 1;
-                }
-            }
-        }
-    }
-
-    let mut imported = 0u32;
-    let mut skipped = 0u32;
-    let mut limit_skipped = 0u32;
-    let mut quota_left = quota;
-    let mut changed = folders_created > 0;
-
-    for item in items {
-        let label = item.label.trim().to_string();
-        let secret = item.secret_base32.replace(' ', "").to_uppercase();
-        if label.is_empty() || secret.is_empty() {
-            skipped += 1;
-            continue;
-        }
-        let algorithm = item
-            .algorithm
-            .as_deref()
-            .and_then(crate::portable::normalize_algorithm)
-            .unwrap_or_else(|| DEFAULT_ALGORITHM.to_string());
-        let digits = item
-            .digits
-            .and_then(|d| crate::portable::normalize_digits(&d.to_string()))
-            .unwrap_or(DEFAULT_DIGITS);
-        let period = item
-            .period
-            .and_then(|p| crate::portable::normalize_period(&p.to_string()))
-            .unwrap_or(DEFAULT_PERIOD);
-        if validate_secret(&secret, &algorithm, digits, period).is_err() {
-            skipped += 1;
-            continue;
-        }
-        let key = (secret.clone(), label.to_lowercase());
-        if skip_duplicates && seen.contains(&key) {
-            skipped += 1;
-            continue;
-        }
-        if let Some(left) = quota_left {
-            if left == 0 {
-                limit_skipped += 1;
-                continue;
-            }
-            quota_left = Some(left - 1);
-        }
-        seen.insert(key);
-
-        let mut folder_ids: Vec<Uuid> = Vec::new();
-        for tag in &item.tags {
-            if let Some(id) = tag_folders.get(server_name_key(tag)) {
-                if !folder_ids.contains(id) {
-                    folder_ids.push(*id);
-                }
-            }
-        }
-
-        let cred = Credential {
-            id: Uuid::nil(),
-            label,
-            account: normalize_account(item.account),
-            secret_base32: secret,
-            algorithm,
-            digits,
-            period,
-            folder_ids,
-            logo: normalize_logo(item.logo),
-            server_id: None,
-            created_at: 0,
-            updated_at: 0,
-            deleted: false,
-            is_shared: false,
-            shared_by: None,
-            collection_ids: Vec::new(),
-            server_revision: None,
-            pending: PendingEdits::default(),
-        };
-        vault.add_credential(cred);
-        imported += 1;
-        changed = true;
-    }
-
-    if changed {
-        vault.save().map_err(map_vault_err)?;
-    }
-    Ok(ImportResultDto {
-        imported,
-        skipped,
-        folders_created,
-        limit_skipped,
-        limit_max: if limit_skipped > 0 { limit_max } else { None },
-    })
-}
-
-use serde::de::DeserializeOwned;
-use serde_json::json;
-use std::collections::{HashMap, HashSet};
-
-use crate::sync::{self, CredentialPush, FolderPush, SyncPullResponse};
-
-const DEFAULT_SERVER_URL: &str = "https://shesh.net";
-
-const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
-
-fn vet_link_origin(server_url: Option<String>) -> Result<String, String> {
-    let typed = server_url.as_deref().map(str::trim).unwrap_or_default();
-    let needs_scheme = !typed.is_empty() && !typed.contains("://");
-
-    let normalized = normalize_server(server_url);
-    let candidate = if needs_scheme {
-        format!("https://{normalized}")
-    } else {
-        normalized
-    };
-
-    let parsed = tauri::Url::parse(&candidate).map_err(|_| "server_url_invalid".to_string())?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "server_url_invalid".to_string())?;
-    let loopback = LOOPBACK_HOSTS.contains(&host.trim_start_matches('[').trim_end_matches(']'));
-    match parsed.scheme() {
-        "https" => Ok(candidate),
-        "http" if loopback => Ok(candidate),
-        _ => Err("server_url_insecure".to_string()),
-    }
-}
-
-const HTTP_TIMEOUT_SECS: u64 = 15;
-
-const HTTP_CONNECT_TIMEOUT_SECS: u64 = 5;
-
-const UPDATE_CHECK_TIMEOUT_SECS: u64 = 15;
-
-const UPDATE_DOWNLOAD_TIMEOUT_SECS: u64 = 30 * 60;
-
-const UPDATE_READ_TIMEOUT_SECS: u64 = 60;
-
-enum HttpErr {
-    Unauthorized,
-    Unlinked,
-    NotFound,
-    LimitReached,
-    UpdateRequired,
-    AccountDenied,
-    Transport,
-    TransportKeyRequired,
-    TransportDowngraded,
-    Other,
-}
-
-pub(crate) const LIMIT_ERR: &str = "credential_limit_reached";
-
-pub(crate) const UPDATE_REQUIRED_ERR: &str = "app_update_required";
-
-const UNLINKED_ERR: &str = "desktop_unlinked";
-
-pub(crate) const SERVER_CHECK_ERR: &str = "server_check_required_by_org";
-
-pub(crate) const ACCOUNT_DENIED_ERR: &str = "account_access_denied";
-
-pub(crate) const TRANSPORT_ERR: &str = "sync_transport_failed";
-
-fn apply_account_denied(state: &AppState) {
-    let mut guard = match state.vault.lock() {
-        Ok(g) => g,
-        Err(_) => return,
-    };
-    if let Some(v) = guard.as_mut() {
-        if !crate::policy::requires_server_check(v.client_policy()) {
-            return;
-        }
-        v.set_server_denied(true);
-        crate::sync::wipe_org_material(v.data_mut(), now_unix() as i64, &[]);
-        let _ = v.save();
-    }
-}
-
-fn asks_for_relink(status: u16, body: &str) -> bool {
-    status == 409 && body.contains("desktop_transport_key_required")
-}
-
-fn require_relink(state: &AppState) -> String {
-    set_needs_reauth(state, true);
-    "reauth_required".to_string()
-}
-
-fn classify_plain(status: u16, body: &str) -> HttpErr {
-    match status {
-        401 => {
-            if crate::sync::wipes_account_data(Some(status), body) {
-                HttpErr::Unlinked
-            } else {
-                HttpErr::Unauthorized
-            }
-        }
-        403 => {
-            if body.contains(LIMIT_ERR) {
-                HttpErr::LimitReached
-            } else if crate::sync::server_denies_account(Some(status), body) {
-                HttpErr::AccountDenied
-            } else {
-                HttpErr::Other
-            }
-        }
-        404 => HttpErr::NotFound,
-        _ if asks_for_relink(status, body) => HttpErr::TransportKeyRequired,
-        426 => HttpErr::UpdateRequired,
-        _ => HttpErr::Other,
-    }
-}
-
-fn http_client() -> reqwest::blocking::Client {
-    http_client_builder()
-        .build()
-        .unwrap_or_else(|_| reqwest::blocking::Client::new())
-}
-
-fn http_client_builder() -> reqwest::blocking::ClientBuilder {
-    let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(
-        "X-App-Version",
-        reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
-    );
-    if let Ok(key_ids) =
-        reqwest::header::HeaderValue::from_str(&crate::policy::trusted_policy_key_ids())
-    {
-        headers.insert(crate::policy::POLICY_KEY_IDS_HEADER, key_ids);
-    }
-    reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(HTTP_TIMEOUT_SECS))
-        .connect_timeout(std::time::Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS))
-        .default_headers(headers)
-}
-
-#[cfg(feature = "tauri-app")]
-async fn off_thread<T, F>(f: F) -> Result<T, String>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|_| "task_failed".to_string())
-}
-
-fn trim_origin_slashes(value: &str) -> String {
-    let keep = value.find("://").map(|i| i + 3).unwrap_or(0);
-    format!("{}{}", &value[..keep], value[keep..].trim_end_matches('/'))
-}
-
-fn normalize_server(server_url: Option<String>) -> String {
-    match server_url {
-        Some(s) if !s.trim().is_empty() => trim_origin_slashes(s.trim()),
-        _ => DEFAULT_SERVER_URL.to_string(),
-    }
-}
-
-fn join(server: &str, path: &str) -> String {
-    format!("{}{}", trim_origin_slashes(server), path)
-}
-
-struct TransportCtx {
-    device_private_key: String,
-    server_public_key: String,
-    device_id: String,
-}
-
-fn transport_snapshot(state: &AppState) -> Option<TransportCtx> {
-    let (device_private_key, server_public_key) = {
-        let g = state.vault.lock().ok()?;
-        let v = g.as_ref()?;
-        (
-            v.transport_private_key()?.to_string(),
-            v.transport_server_public_key()?.to_string(),
-        )
-    };
-    let device_id = ensure_install(state).install_id;
-    if device_id.is_empty() {
-        return None;
-    }
-    Some(TransportCtx {
-        device_private_key,
-        server_public_key,
-        device_id,
-    })
-}
-
-fn sealed_transport(state: &AppState) -> Result<TransportCtx, String> {
-    transport_snapshot(state).ok_or_else(|| require_relink(state))
-}
-
-fn api_exchange(
-    client: &reqwest::blocking::Client,
-    server: &str,
-    method: &str,
-    path: &str,
-    token: &str,
-    body: Option<&serde_json::Value>,
-    tp: &TransportCtx,
-) -> Result<(u16, String), HttpErr> {
-    let url = join(server, path);
-    let mut req = match method {
-        "GET" => client.get(url),
-        "POST" => client.post(url),
-        "PUT" => client.put(url),
-        "PATCH" => client.patch(url),
-        "DELETE" => client.delete(url),
-        _ => return Err(HttpErr::Other),
-    };
-    req = req
-        .bearer_auth(token)
-        .header(crate::sync::WITHHELD_SUPPORT_HEADER, "1");
-
-    let nonce = crate::transport::new_request_nonce();
-    req = req
-        .header(
-            crate::transport::TRANSPORT_HEADER,
-            crate::transport::SEALED_V1,
-        )
-        .header(crate::transport::NONCE_HEADER, &nonce);
-    if let Some(value) = body {
-        let plain = serde_json::to_vec(value).map_err(|_| HttpErr::Other)?;
-        let aad = crate::transport::request_aad(method, path, &tp.device_id, &nonce);
-        let envelope =
-            crate::transport::seal_request(&tp.server_public_key, "application/json", &plain, &aad)
-                .map_err(|_| HttpErr::Other)?;
-        req = req
-            .header(
-                crate::transport::CONTENT_HEADER,
-                crate::transport::SEALED_V1,
-            )
-            .json(&envelope);
-    }
-
-    let resp = req.send().map_err(|_| HttpErr::Transport)?;
-    let status = resp.status().as_u16();
-    let sealed = resp
-        .headers()
-        .get("x-shesh-transport")
-        .and_then(|v| v.to_str().ok())
-        == Some(crate::transport::SEALED_V1);
-    let raw = resp.text().unwrap_or_default();
-
-    if sealed {
-        let envelope: serde_json::Value =
-            serde_json::from_str(&raw).map_err(|_| HttpErr::TransportDowngraded)?;
-        let aad = crate::transport::response_aad(method, path, status, &tp.device_id, &nonce);
-        let (_media, plain) =
-            crate::transport::open_response(&tp.device_private_key, &envelope, &aad)
-                .map_err(|_| HttpErr::TransportDowngraded)?;
-        let text = String::from_utf8(plain).map_err(|_| HttpErr::TransportDowngraded)?;
-        return Ok((status, text));
-    }
-    if (200..300).contains(&status) && !raw.is_empty() {
-        return Err(HttpErr::TransportDowngraded);
-    }
-    Ok((status, raw))
-}
-
-fn api_get_json<T: DeserializeOwned>(
-    client: &reqwest::blocking::Client,
-    server: &str,
-    path: &str,
-    token: &str,
-    tp: &TransportCtx,
-) -> Result<T, HttpErr> {
-    let (status, body) = api_exchange(client, server, "GET", path, token, None, tp)?;
-    match status {
-        200..=299 => serde_json::from_str(&body).map_err(|_| HttpErr::Other),
-        _ => Err(classify_plain(status, &body)),
-    }
-}
-
-fn api_send_json(
-    client: &reqwest::blocking::Client,
-    server: &str,
-    method: &str,
-    path: &str,
-    token: &str,
-    body: Option<&serde_json::Value>,
-    tp: &TransportCtx,
-) -> Result<serde_json::Value, HttpErr> {
-    let (status, text) = api_exchange(client, server, method, path, token, body, tp)?;
-    match status {
-        200..=299 => Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null)),
-        _ => Err(classify_plain(status, &text)),
-    }
-}
-
-enum RefreshOutcome {
-    Token {
-        token: String,
-        server_public_key: Option<String>,
-    },
-    Unlinked,
-    Refused,
-    Unreachable,
-    Downgraded,
-}
-
-fn refresh_token(
-    client: &reqwest::blocking::Client,
-    server: &str,
-    token: &str,
-    tp: &TransportCtx,
-) -> RefreshOutcome {
-    let (status, body) = match api_exchange(
-        client,
-        server,
-        "POST",
-        "/api/auth/desktop/refresh",
-        token,
-        None,
-        tp,
-    ) {
-        Ok(answer) => answer,
-        Err(HttpErr::Transport) => return RefreshOutcome::Unreachable,
-        Err(HttpErr::TransportDowngraded) => return RefreshOutcome::Downgraded,
-        Err(_) => return RefreshOutcome::Refused,
-    };
-    if status == 401 {
-        return if crate::sync::wipes_account_data(Some(status), &body) {
-            RefreshOutcome::Unlinked
-        } else {
-            RefreshOutcome::Refused
-        };
-    }
-    if !(200..300).contains(&status) {
-        return RefreshOutcome::Refused;
-    }
-    let parsed: Option<serde_json::Value> = serde_json::from_str(&body).ok();
-    match parsed.as_ref().and_then(|b| {
-        b.get("access_token")
-            .and_then(|t| t.as_str())
-            .map(String::from)
-    }) {
-        Some(t) => RefreshOutcome::Token {
-            token: t,
-            server_public_key: parsed.as_ref().and_then(|b| {
-                b.get("transport_server_public_key")
-                    .and_then(|k| k.as_str())
-                    .map(String::from)
-            }),
-        },
-        None => RefreshOutcome::Refused,
-    }
-}
-
-fn persist_refresh(
-    state: &AppState,
-    link: &sync::LinkIdentity,
-    token: String,
-    server_public_key: Option<String>,
-) {
-    if let Ok(mut g) = lock_state(state) {
-        if let Some(v) = g.as_mut().filter(|v| sync::same_link(link, v.data())) {
-            v.set_access_token(token);
-            if let Some(key) = server_public_key {
-                if v.transport_private_key().is_some() {
-                    v.set_transport_server_public_key(key);
-                }
-            }
-            let _ = v.save();
-        }
-    }
-}
-
-fn set_needs_reauth(state: &AppState, val: bool) {
-    if let Ok(mut g) = state.needs_reauth.lock() {
-        *g = val;
-    }
-}
-
-#[derive(Clone, Serialize)]
-pub struct AccountUnlinkedDto {
-    credentials_removed: usize,
-    folders_removed: usize,
-    credentials_kept: usize,
-}
-
-fn apply_remote_unlink(
-    state: &AppState,
-    app: &tauri::AppHandle,
-    link: &sync::LinkIdentity,
-) -> bool {
-    let stats = {
-        let mut guard = match state.vault.lock() {
-            Ok(g) => g,
-            Err(_) => return false,
-        };
-        match guard.as_mut() {
-            Some(v) if !sync::same_link(link, v.data()) => return false,
-            Some(v) => {
-                let stats = crate::sync::wipe_account_data(v.data_mut(), now_unix() as i64);
-                let _ = v.save();
-                stats
-            }
-            None => return false,
-        }
-    };
-
-    set_needs_reauth(state, false);
-    if let Ok(mut cached) = state.update_base.lock() {
-        *cached = None;
-    }
-
-    use tauri::Emitter;
-    let _ = app.emit(
-        "account-unlinked",
-        AccountUnlinkedDto {
-            credentials_removed: stats.credentials_removed,
-            folders_removed: stats.folders_removed,
-            credentials_kept: stats.credentials_kept,
-        },
-    );
-    true
-}
-
-fn sync_unlinked(
-    state: &AppState,
-    app: &tauri::AppHandle,
-    link: &sync::LinkIdentity,
-) -> Result<SyncReport, String> {
-    if apply_remote_unlink(state, app, link) {
-        Err(UNLINKED_ERR.to_string())
-    } else {
-        Ok(SyncReport::skipped())
-    }
-}
-
-#[derive(Serialize)]
-pub struct LinkStartDto {
-    token: String,
-    connect_url: String,
-}
-
-#[tauri::command]
-pub async fn link_start(
-    app: tauri::AppHandle,
-    server_url: Option<String>,
-    install_id: Option<String>,
-) -> Result<LinkStartDto, String> {
-    off_thread(move || link_start_blocking(&app, server_url, install_id)).await?
-}
-
-fn link_start_blocking(
-    app: &tauri::AppHandle,
-    server_url: Option<String>,
-    install_id: Option<String>,
-) -> Result<LinkStartDto, String> {
-    use tauri::Manager;
-    let state = app.state::<AppState>();
-    let server = vet_link_origin(server_url)?;
-    let client = http_client();
-
-    let keys = crate::transport::generate_keypair();
-
-    let install_id = install_id.unwrap_or_default();
-    let device = json!({
-        "device": {
-            "install_id": install_id.clone(),
-            "hostname": device_hostname(),
-            "os_version": os_version_string(),
-            "arch": std::env::consts::ARCH,
-            "app_version": env!("CARGO_PKG_VERSION"),
-            "transport_public_key": keys.public_key.clone(),
-        }
-    });
-
-    let resp = client
-        .post(join(&server, "/api/auth/desktop/init"))
-        .json(&device)
-        .send()
-        .map_err(|_| "network_error".to_string())?;
-    if !resp.status().is_success() {
-        return Err("link_init_failed".to_string());
-    }
-    let body: serde_json::Value = resp.json().map_err(|_| "link_init_failed".to_string())?;
-    let token = body
-        .get("token")
-        .and_then(|t| t.as_str())
-        .ok_or("link_init_failed")?
-        .to_string();
-
-    let connect_url = format!("{}/connect/desktop?token={}", server, token);
-
-    use tauri_plugin_opener::OpenerExt;
-    let _ = app.opener().open_url(connect_url.clone(), None::<&str>);
-
-    {
-        let mut p = state
-            .pending_link
-            .lock()
-            .map_err(|_| "lock_error".to_string())?;
-        *p = Some(PendingLink {
-            server_url: server,
-            token: token.clone(),
-            access_token: None,
-            email: None,
-            language: None,
-            install_id,
-            transport_private_key: keys.private_key,
-            transport_public_key: keys.public_key,
-            transport_server_public_key: None,
-        });
-    }
-
-    Ok(LinkStartDto { token, connect_url })
-}
-
-#[derive(Serialize)]
-pub struct LinkPollDto {
-    connected: bool,
-    email: Option<String>,
-    language: Option<String>,
-}
-
-#[tauri::command]
-pub async fn link_poll(app: tauri::AppHandle) -> Result<LinkPollDto, String> {
-    off_thread(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        link_poll_blocking(&state)
-    })
-    .await?
-}
-
-fn link_poll_blocking(state: &AppState) -> Result<LinkPollDto, String> {
-    let (server, token, install_id, private_key) = {
-        let p = state
-            .pending_link
-            .lock()
-            .map_err(|_| "lock_error".to_string())?;
-        let pl = p.as_ref().ok_or("no_pending_link")?;
-        (
-            pl.server_url.clone(),
-            pl.token.clone(),
-            pl.install_id.clone(),
-            pl.transport_private_key.clone(),
-        )
-    };
-
-    let nonce = crate::transport::new_request_nonce();
-    let client = http_client();
-    let resp = client
-        .post(join(&server, "/api/auth/desktop/check"))
-        .header(
-            crate::transport::TRANSPORT_HEADER,
-            crate::transport::SEALED_V1,
-        )
-        .header(crate::transport::NONCE_HEADER, &nonce)
-        .json(&json!({ "token": token }))
-        .send()
-        .map_err(|_| "network_error".to_string())?;
-    if !resp.status().is_success() {
-        return Ok(LinkPollDto {
-            connected: false,
-            email: None,
-            language: None,
-        });
-    }
-    let mut body: serde_json::Value = resp.json().map_err(|_| "network_error".to_string())?;
-    if crate::transport::looks_sealed(&body) {
-        let aad = crate::transport::response_aad(
-            "POST",
-            "/api/auth/desktop/check",
-            200,
-            &install_id,
-            &nonce,
-        );
-        let (_media, plain) = crate::transport::open_response(&private_key, &body, &aad)
-            .map_err(|_| "link_transport_failed".to_string())?;
-        body = serde_json::from_slice(&plain).map_err(|_| "link_transport_failed".to_string())?;
-    }
-    let connected = body
-        .get("connected")
-        .and_then(|c| c.as_bool())
-        .unwrap_or(false);
-
-    if connected {
-        let access_token = body
-            .get("access_token")
-            .and_then(|t| t.as_str())
-            .map(String::from);
-        let email = body.get("email").and_then(|t| t.as_str()).map(String::from);
-        let language = body
-            .get("language")
-            .and_then(|t| t.as_str())
-            .map(String::from);
-        let server_public_key = body
-            .get("transport_server_public_key")
-            .and_then(|t| t.as_str())
-            .map(String::from);
-
-        {
-            let mut p = state
-                .pending_link
-                .lock()
-                .map_err(|_| "lock_error".to_string())?;
-            if let Some(pl) = p.as_mut() {
-                pl.access_token = access_token;
-                pl.email = email.clone();
-                pl.language = language.clone();
-                pl.transport_server_public_key = server_public_key;
-            }
-        }
-        return Ok(LinkPollDto {
-            connected: true,
-            email,
-            language,
-        });
-    }
-
-    Ok(LinkPollDto {
-        connected: false,
-        email: None,
-        language: None,
-    })
-}
-
-#[derive(Serialize)]
-pub struct LinkStatusDto {
-    linked: bool,
-    email: Option<String>,
-    language: Option<String>,
-    server_url: Option<String>,
-    last_sync_at: Option<i64>,
-    needs_reauth: bool,
-    plan_max_credentials: Option<i64>,
-    credentials_used: usize,
-    offline: bool,
-    next_retry_at: u64,
-}
-
-fn build_link_status(state: &AppState) -> Result<LinkStatusDto, String> {
-    let needs = *state
-        .needs_reauth
-        .lock()
-        .map_err(|_| "lock_error".to_string())?;
-    let health = net_health(state);
-    let g = lock_state(state)?;
-    match g.as_ref() {
-        Some(v) => Ok(LinkStatusDto {
-            linked: v.is_linked(),
-            email: v.linked_email().map(String::from),
-            language: v.linked_language().map(String::from),
-            server_url: v.server_url().map(String::from),
-            last_sync_at: v.last_sync_at(),
-            needs_reauth: needs,
-            plan_max_credentials: if v.is_linked() {
-                v.plan_max_credentials()
-            } else {
-                None
-            },
-            credentials_used: v.list_credentials().len(),
-            offline: v.is_linked() && health.offline,
-            next_retry_at: health.next_retry_at,
-        }),
-        None => Ok(LinkStatusDto {
-            linked: false,
-            email: None,
-            language: None,
-            server_url: None,
-            last_sync_at: None,
-            needs_reauth: needs,
-            plan_max_credentials: None,
-            credentials_used: 0,
-            offline: false,
-            next_retry_at: 0,
-        }),
-    }
-}
-
-#[tauri::command]
-pub fn link_status(state: State<'_, AppState>) -> Result<LinkStatusDto, String> {
-    build_link_status(&state)
-}
-
-#[tauri::command]
-pub fn link_finalize(state: State<'_, AppState>) -> Result<LinkStatusDto, String> {
-    let (server, token, email, language, private_key, public_key, server_public_key) = {
-        let p = state
-            .pending_link
-            .lock()
-            .map_err(|_| "lock_error".to_string())?;
-        let pl = p.as_ref().ok_or("no_pending_link")?;
-        let at = pl.access_token.clone().ok_or("no_pending_link")?;
-        (
-            pl.server_url.clone(),
-            at,
-            pl.email.clone(),
-            pl.language.clone(),
-            pl.transport_private_key.clone(),
-            pl.transport_public_key.clone(),
-            pl.transport_server_public_key.clone(),
-        )
-    };
-
-    {
-        let mut g = lock_state(&state)?;
-        let v = g.as_mut().ok_or("locked")?;
-        v.set_link(server, token, email, language);
-        v.set_transport_device_keys(private_key, public_key);
-        if let Some(server_key) = server_public_key {
-            v.set_transport_server_public_key(server_key);
-        }
-        v.save().map_err(map_vault_err)?;
-    }
-    {
-        let mut p = state
-            .pending_link
-            .lock()
-            .map_err(|_| "lock_error".to_string())?;
-        *p = None;
-    }
-    set_needs_reauth(&state, false);
-    build_link_status(&state)
-}
-
-#[derive(Debug, PartialEq)]
-enum DeviceRevoke {
-    Removed,
-    NotRemoved,
-    ServerUnreachable,
-}
-
-fn revoke_this_device(
-    client: &reqwest::blocking::Client,
-    server: &str,
-    token: &str,
-    tp: &TransportCtx,
-) -> DeviceRevoke {
-    let rows: Vec<serde_json::Value> = match api_exchange(
-        client,
-        server,
-        "GET",
-        "/api/users/me/desktop-devices",
-        token,
-        None,
-        tp,
-    ) {
-        Ok((status, body)) if (200..300).contains(&status) => match serde_json::from_str(&body) {
-            Ok(rows) => rows,
-            Err(_) => return DeviceRevoke::NotRemoved,
-        },
-        Err(HttpErr::Transport) => return DeviceRevoke::ServerUnreachable,
-        _ => return DeviceRevoke::NotRemoved,
-    };
-
-    let mine = rows
-        .iter()
-        .find(|row| row.get("install_id").and_then(|v| v.as_str()) == Some(tp.device_id.as_str()));
-    let Some(id) = mine.and_then(|row| row.get("id")).and_then(|v| v.as_str()) else {
-        return DeviceRevoke::NotRemoved;
-    };
-    let path = format!("/api/users/me/desktop-devices/{id}");
-    match api_exchange(client, server, "DELETE", &path, token, None, tp) {
-        Ok((status, _)) if (200..300).contains(&status) => DeviceRevoke::Removed,
-        Err(HttpErr::Transport) => DeviceRevoke::ServerUnreachable,
-        _ => DeviceRevoke::NotRemoved,
-    }
-}
-
-#[derive(Serialize, Debug, PartialEq)]
-pub struct LinkDisconnected {
-    server_unreachable: bool,
-}
-
-#[tauri::command]
-pub async fn link_disconnect(app: tauri::AppHandle) -> Result<LinkDisconnected, String> {
-    off_thread(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        link_disconnect_blocking(&state)
-    })
-    .await?
-}
-
-fn link_disconnect_blocking(state: &AppState) -> Result<LinkDisconnected, String> {
-    let (server, token) = {
-        let g = lock_state(state)?;
-        let v = g.as_ref().ok_or("locked")?;
-        if crate::policy::requires_account_link(v.client_policy()) {
-            return Err("account_link_required_by_org".to_string());
-        }
-        (
-            v.server_url().map(String::from),
-            v.access_token().map(String::from),
-        )
-    };
-
-    let server_unreachable = match (server, token, transport_snapshot(state)) {
-        (Some(server), Some(token), Some(tp)) => {
-            revoke_this_device(&http_client(), &server, &token, &tp)
-                == DeviceRevoke::ServerUnreachable
-        }
-        (Some(_), Some(_), None) => true,
-        _ => false,
-    };
-
-    {
-        let mut g = lock_state(state)?;
-        let v = g.as_mut().ok_or("locked")?;
-        crate::sync::wipe_account_data(v.data_mut(), now_unix() as i64);
-        v.save().map_err(map_vault_err)?;
-    }
-    if let Ok(mut cached) = state.update_base.lock() {
-        *cached = None;
-    }
-    set_needs_reauth(state, false);
-    Ok(LinkDisconnected { server_unreachable })
-}
-
-#[derive(Serialize, Default)]
-pub struct SyncReport {
-    pulled: usize,
-    pushed: usize,
-    deleted: usize,
-    errors: Vec<String>,
-    #[serde(default)]
-    skipped: bool,
-    #[serde(default)]
-    offline: bool,
-}
-
-impl SyncReport {
-    fn skipped() -> Self {
-        SyncReport {
-            skipped: true,
-            ..Default::default()
-        }
-    }
-}
-
-#[tauri::command]
-pub async fn sync_now(app: tauri::AppHandle, force: Option<bool>) -> Result<SyncReport, String> {
-    let forced = force.unwrap_or(false);
-    off_thread(move || sync_now_blocking(&app, forced)).await?
-}
-
-fn sync_now_blocking(app: &tauri::AppHandle, forced: bool) -> Result<SyncReport, String> {
-    use tauri::Manager;
-    let state = app.state::<AppState>();
-
-    if !net_begin(&state, NetDuty::Sync, forced) {
-        return Ok(SyncReport::skipped());
-    }
-    let out = sync_now_inner(&state, app);
-    let reachable = match &out {
-        Ok(r) => !r.offline,
-        Err(_) => true,
-    };
-    net_finish(&state, NetDuty::Sync, reachable);
-    out
-}
-
-fn sync_now_inner(state: &AppState, app: &tauri::AppHandle) -> Result<SyncReport, String> {
-    let (link, server, mut token, last_sync_at, wants_id_map) = {
-        let g = lock_state(state)?;
-        let v = g.as_ref().ok_or("locked")?;
-        let link = sync::link_identity(v.data()).ok_or("not_linked")?;
-        (
-            link,
-            v.server_url().unwrap_or(DEFAULT_SERVER_URL).to_string(),
-            v.access_token().unwrap_or_default().to_string(),
-            v.last_sync_at().unwrap_or(0),
-            crate::legacy_ids::holds_integer_ids(v.data()),
-        )
-    };
-
-    let client = if wants_id_map {
-        crate::legacy_ids::asking_for_map(http_client_builder())
-            .build()
-            .unwrap_or_else(|_| http_client())
-    } else {
-        http_client()
-    };
-    let mut report = SyncReport::default();
-    mark_server_contact(state);
-
-    let tp = match sealed_transport(state) {
-        Ok(tp) => tp,
-        Err(code) => {
-            report.errors.push(code);
-            return Ok(report);
-        }
-    };
-
-    let pull: SyncPullResponse =
-        match api_get_json(&client, &server, "/api/v1/desktop/sync", &token, &tp) {
-            Ok(v) => v,
-            Err(HttpErr::Unlinked) => {
-                return sync_unlinked(state, app, &link);
-            }
-            Err(HttpErr::Unauthorized) => match refresh_token(&client, &server, &token, &tp) {
-                RefreshOutcome::Token {
-                    token: new_tok,
-                    server_public_key,
-                } => {
-                    token = new_tok.clone();
-                    persist_refresh(state, &link, new_tok, server_public_key);
-                    set_needs_reauth(state, false);
-                    match api_get_json(&client, &server, "/api/v1/desktop/sync", &token, &tp) {
-                        Ok(v) => v,
-                        Err(HttpErr::Unlinked) => {
-                            return sync_unlinked(state, app, &link);
-                        }
-                        Err(HttpErr::UpdateRequired) => {
-                            set_server_update_required(state, true);
-                            report.errors.push(UPDATE_REQUIRED_ERR.to_string());
-                            return Ok(report);
-                        }
-                        Err(HttpErr::AccountDenied) => {
-                            apply_account_denied(state);
-                            report.errors.push(ACCOUNT_DENIED_ERR.to_string());
-                            return Ok(report);
-                        }
-                        Err(HttpErr::TransportDowngraded) => {
-                            report.errors.push(TRANSPORT_ERR.to_string());
-                            return Ok(report);
-                        }
-                        Err(HttpErr::TransportKeyRequired) => {
-                            report.errors.push(require_relink(state));
-                            return Ok(report);
-                        }
-                        Err(_) => {
-                            report.errors.push("sync_pull_failed".to_string());
-                            return Ok(report);
-                        }
-                    }
-                }
-                RefreshOutcome::Unlinked => {
-                    return sync_unlinked(state, app, &link);
-                }
-                RefreshOutcome::Refused => {
-                    set_needs_reauth(state, true);
-                    report.errors.push("reauth_required".to_string());
-                    return Ok(report);
-                }
-                RefreshOutcome::Unreachable => {
-                    report.errors.push("sync_pull_failed".to_string());
-                    report.offline = true;
-                    return Ok(report);
-                }
-                RefreshOutcome::Downgraded => {
-                    report.errors.push(TRANSPORT_ERR.to_string());
-                    return Ok(report);
-                }
-            },
-            Err(HttpErr::Transport) => {
-                report.errors.push("sync_pull_failed".to_string());
-                report.offline = true;
-                return Ok(report);
-            }
-            Err(HttpErr::UpdateRequired) => {
-                set_server_update_required(state, true);
-                report.errors.push(UPDATE_REQUIRED_ERR.to_string());
-                return Ok(report);
-            }
-            Err(HttpErr::AccountDenied) => {
-                apply_account_denied(state);
-                report.errors.push(ACCOUNT_DENIED_ERR.to_string());
-                return Ok(report);
-            }
-            Err(HttpErr::TransportKeyRequired) => {
-                report.errors.push(require_relink(state));
-                return Ok(report);
-            }
-            Err(HttpErr::TransportDowngraded) => {
-                report.errors.push(TRANSPORT_ERR.to_string());
-                return Ok(report);
-            }
-            Err(_) => {
-                report.errors.push("sync_pull_failed".to_string());
-                return Ok(report);
-            }
-        };
-
-    set_server_update_required(state, false);
-
-    // Holding the vault lock across a network call freezes the UI for the full HTTP timeout.
-    let now = now_unix() as i64;
-
-    let folder_jobs: Vec<FolderJob> = {
-        let mut g = lock_state(state)?;
-        let v = g.as_mut().ok_or("locked")?;
-        if !sync::same_link(&link, v.data()) {
-            return Ok(SyncReport::skipped());
-        }
-
-        if !crate::legacy_ids::convert(v.data_mut(), pull.legacy_id_map.as_ref()) {
-            report.errors.push("sync_pull_failed".to_string());
-            return Ok(report);
-        }
-
-        let revoked_removed = sync::wipe_revoked_org_material(v.data_mut(), &pull, now);
-
-        let pull_stats = sync::merge_pull(v.data_mut(), &pull, now, last_sync_at);
-        report.pulled = pull_stats.pulled;
-        report.deleted = pull_stats.deleted + revoked_removed;
-
-        let mut jobs = Vec::new();
-        let folder_plan = sync::plan_folder_push(v.data());
-        for action in sync::order_folder_push(folder_plan, v.data(), &pull.folders) {
-            match action {
-                FolderPush::Create(uuid) => {
-                    if let Some(name) = v
-                        .data()
-                        .folders
-                        .iter()
-                        .find(|f| f.id == uuid)
-                        .map(|f| f.name.clone())
-                    {
-                        jobs.push(FolderJob::Create {
-                            local_id: uuid,
-                            name,
-                        });
-                    }
-                }
-                FolderPush::Update {
-                    local_id,
-                    server_id,
-                } => {
-                    if let Some(name) = v
-                        .data()
-                        .folders
-                        .iter()
-                        .find(|f| f.id == local_id)
-                        .map(|f| f.name.clone())
-                    {
-                        jobs.push(FolderJob::Update {
-                            local_id,
-                            server_id,
-                            name,
-                        });
-                    }
-                }
-                FolderPush::Delete {
-                    local_id,
-                    server_id,
-                } => jobs.push(FolderJob::Delete {
-                    local_id,
-                    server_id,
-                }),
-                FolderPush::Park {
-                    local_id,
-                    server_id,
-                    name,
-                } => jobs.push(FolderJob::Update {
-                    local_id,
-                    server_id,
-                    name,
-                }),
-                FolderPush::PurgeTombstone(local_id) => {
-                    v.data_mut().folders.retain(|f| f.id != local_id)
-                }
-            }
-        }
-        v.save().map_err(map_vault_err)?;
-        jobs
-    };
-
-    let mut folder_ids_resolved: Vec<(uuid::Uuid, String)> = Vec::new();
-    let mut folder_tombstones_done: Vec<uuid::Uuid> = Vec::new();
-    let mut folder_names_sent: Vec<(uuid::Uuid, String)> = Vec::new();
-    for job in folder_jobs {
-        match job {
-            FolderJob::Create { local_id, name } => {
-                let body = json!({ "name": name });
-                match api_send_json(
-                    &client,
-                    &server,
-                    "POST",
-                    "/api/totp/folders",
-                    &token,
-                    Some(&body),
-                    &tp,
-                ) {
-                    Ok(resp) => {
-                        if let Some(sid) = resp.get("id").and_then(|x| x.as_str()) {
-                            folder_ids_resolved.push((local_id, sid.to_string()));
-                            folder_names_sent.push((local_id, name));
-                            report.pushed += 1;
-                        }
-                    }
-                    Err(HttpErr::Unlinked) => return sync_unlinked(state, app, &link),
-                    Err(HttpErr::Transport) => {
-                        report.offline = true;
-                        report.errors.push("folder_push_failed".to_string());
-                    }
-                    Err(_) => report.errors.push("folder_push_failed".to_string()),
-                }
-            }
-            FolderJob::Update {
-                local_id,
-                server_id,
-                name,
-            } => {
-                let body = json!({ "name": name });
-                match api_send_json(
-                    &client,
-                    &server,
-                    "PUT",
-                    &format!("/api/totp/folders/{}", server_id),
-                    &token,
-                    Some(&body),
-                    &tp,
-                ) {
-                    Ok(_) => {
-                        folder_names_sent.push((local_id, name));
-                        report.pushed += 1;
-                    }
-                    Err(HttpErr::Unlinked) => return sync_unlinked(state, app, &link),
-                    Err(HttpErr::Transport) => {
-                        report.offline = true;
-                        report.errors.push("folder_push_failed".to_string());
-                    }
-                    Err(_) => report.errors.push("folder_push_failed".to_string()),
-                }
-            }
-            FolderJob::Delete {
-                local_id,
-                server_id,
-            } => {
-                match api_send_json(
-                    &client,
-                    &server,
-                    "DELETE",
-                    &format!("/api/totp/folders/{}", server_id),
-                    &token,
-                    None,
-                    &tp,
-                ) {
-                    Ok(_) | Err(HttpErr::NotFound) => {
-                        folder_tombstones_done.push(local_id);
-                        report.pushed += 1;
-                    }
-                    Err(HttpErr::Unlinked) => return sync_unlinked(state, app, &link),
-                    Err(HttpErr::Transport) => {
-                        report.offline = true;
-                        report.errors.push("folder_delete_failed".to_string());
-                    }
-                    Err(_) => report.errors.push("folder_delete_failed".to_string()),
-                }
-            }
-        }
-    }
-
-    let cred_jobs: Vec<CredentialJob> = {
-        let mut g = lock_state(state)?;
-        let v = g.as_mut().ok_or("locked")?;
-        if !sync::same_link(&link, v.data()) {
-            return Ok(SyncReport::skipped());
-        }
-        for (local_id, sid) in folder_ids_resolved {
-            if let Some(f) = v.data_mut().folders.iter_mut().find(|f| f.id == local_id) {
-                f.server_id = Some(sid);
-            }
-        }
-        for (local_id, name) in folder_names_sent {
-            if let Some(f) = v.data_mut().folders.iter_mut().find(|f| f.id == local_id) {
-                sync::confirm_folder_rename(f, &name);
-            }
-        }
-        for local_id in folder_tombstones_done {
-            v.data_mut().folders.retain(|f| f.id != local_id);
-        }
-
-        let folder_id_map: HashMap<uuid::Uuid, String> = v
-            .data()
-            .folders
-            .iter()
-            .filter(|f| !f.deleted)
-            .filter_map(|f| f.server_id.clone().map(|sid| (f.id, sid)))
-            .collect();
-
-        let mut jobs = Vec::new();
-        let withheld: HashSet<String> = pull.withheld_ids.iter().cloned().collect();
-        for action in sync::plan_credential_push(v.data(), &withheld) {
-            match action {
-                CredentialPush::Create(uuid) => {
-                    if let Some((payload, sent, folders_sent)) =
-                        v.data().credentials.iter().find(|c| c.id == uuid).map(|c| {
-                            let folder_ids: Vec<&str> = c
-                                .folder_ids
-                                .iter()
-                                .filter_map(|fid| folder_id_map.get(fid).map(String::as_str))
-                                .collect();
-                            let payload = json!({
-                                "label": sync::compose_site_label(&c.label, c.account.as_deref()),
-                                "secret_base32": c.secret_base32,
-                                "logo": c.logo,
-                                "folder_ids": folder_ids,
-                                "algorithm": c.algorithm,
-                                "digits": c.digits,
-                                "period": c.period,
-                            });
-                            let folders_sent = folder_ids.len() == c.folder_ids.len();
-                            (payload, Box::new(c.clone()), folders_sent)
-                        })
-                    {
-                        jobs.push(CredentialJob::Create {
-                            local_id: uuid,
-                            payload,
-                            sent,
-                            folders_sent,
-                        });
-                    }
-                }
-                CredentialPush::Update {
-                    local_id,
-                    server_id,
-                } => {
-                    if let Some(c) = v.data().credentials.iter().find(|c| c.id == local_id) {
-                        let plan = sync::plan_credential_update(c, &folder_id_map);
-                        if plan.put.is_some() || plan.rotate.is_some() {
-                            jobs.push(CredentialJob::Update {
-                                server_id,
-                                plan,
-                                sent: Box::new(c.clone()),
-                            });
-                        }
-                    }
-                }
-                CredentialPush::Delete {
-                    local_id,
-                    server_id,
-                } => jobs.push(CredentialJob::Delete {
-                    local_id,
-                    server_id,
-                }),
-                CredentialPush::PurgeTombstone(local_id) => {
-                    v.data_mut().credentials.retain(|c| c.id != local_id)
-                }
-            }
-        }
-        v.save().map_err(map_vault_err)?;
-        jobs
-    };
-
-    let mut cred_ids_resolved: Vec<(uuid::Uuid, String, bool)> = Vec::new();
-    let mut cred_tombstones_done: Vec<uuid::Uuid> = Vec::new();
-    let mut cred_groups_sent: Vec<(Credential, PendingEdits)> = Vec::new();
-    for job in cred_jobs {
-        match job {
-            CredentialJob::Create {
-                local_id,
-                payload,
-                sent,
-                folders_sent,
-            } => {
-                match api_send_json(
-                    &client,
-                    &server,
-                    "POST",
-                    "/api/totp/credentials",
-                    &token,
-                    Some(&payload),
-                    &tp,
-                ) {
-                    Ok(resp) => {
-                        if let Some(sid) = resp.get("id").and_then(|x| x.as_str()) {
-                            cred_ids_resolved.push((local_id, sid.to_string(), folders_sent));
-                            cred_groups_sent.push((
-                                *sent,
-                                PendingEdits {
-                                    identity: true,
-                                    folders: folders_sent,
-                                    totp: true,
-                                },
-                            ));
-                            report.pushed += 1;
-                        }
-                    }
-                    Err(HttpErr::LimitReached) => {
-                        if !report.errors.iter().any(|e| e == LIMIT_ERR) {
-                            report.errors.push(LIMIT_ERR.to_string());
-                        }
-                    }
-                    Err(HttpErr::Unlinked) => return sync_unlinked(state, app, &link),
-                    Err(HttpErr::Transport) => {
-                        report.offline = true;
-                        report.errors.push("cred_push_failed".to_string());
-                    }
-                    Err(_) => report.errors.push("cred_push_failed".to_string()),
-                }
-            }
-            CredentialJob::Update {
-                server_id,
-                plan,
-                sent,
-            } => {
-                let mut groups = PendingEdits::default();
-                let calls = [
-                    (
-                        "PUT",
-                        format!("/api/totp/credentials/{}", server_id),
-                        plan.put,
-                    ),
-                    (
-                        "POST",
-                        format!("/api/totp/credentials/{}/rotate", server_id),
-                        plan.rotate,
-                    ),
-                ];
-                for (method, path, body) in calls {
-                    let Some(body) = body else { continue };
-                    match api_send_json(&client, &server, method, &path, &token, Some(&body), &tp) {
-                        Ok(_) => {
-                            if method == "PUT" {
-                                groups.identity = plan.put_groups.identity;
-                                groups.folders = plan.put_groups.folders;
-                            } else {
-                                groups.totp = true;
-                            }
-                            report.pushed += 1;
-                        }
-                        Err(HttpErr::Unlinked) => return sync_unlinked(state, app, &link),
-                        Err(HttpErr::Transport) => {
-                            report.offline = true;
-                            report.errors.push("cred_push_failed".to_string());
-                        }
-                        Err(_) => report.errors.push("cred_push_failed".to_string()),
-                    }
-                }
-                if groups.any() {
-                    cred_groups_sent.push((*sent, groups));
-                }
-            }
-            CredentialJob::Delete {
-                local_id,
-                server_id,
-            } => {
-                match api_send_json(
-                    &client,
-                    &server,
-                    "DELETE",
-                    &format!("/api/totp/credentials/{}", server_id),
-                    &token,
-                    None,
-                    &tp,
-                ) {
-                    Ok(_) | Err(HttpErr::NotFound) => {
-                        cred_tombstones_done.push(local_id);
-                        report.pushed += 1;
-                    }
-                    Err(HttpErr::Unlinked) => return sync_unlinked(state, app, &link),
-                    Err(HttpErr::Transport) => {
-                        report.offline = true;
-                        report.errors.push("cred_delete_failed".to_string());
-                    }
-                    Err(_) => report.errors.push("cred_delete_failed".to_string()),
-                }
-            }
-        }
-    }
-
-    let me = match api_get_json::<serde_json::Value>(&client, &server, "/api/users/me", &token, &tp)
-    {
-        Ok(me) => Some(me),
-        Err(HttpErr::Unlinked) => return sync_unlinked(state, app, &link),
-        Err(_) => None,
-    };
-
-    {
-        let mut g = lock_state(state)?;
-        let v = g.as_mut().ok_or("locked")?;
-        if !sync::same_link(&link, v.data()) {
-            return Ok(SyncReport::skipped());
-        }
-        for (local_id, sid, folders_sent) in cred_ids_resolved {
-            if let Some(c) = v
-                .data_mut()
-                .credentials
-                .iter_mut()
-                .find(|c| c.id == local_id)
-            {
-                c.server_id = Some(sid);
-                c.server_revision = Some(0);
-                c.pending.folders |= !folders_sent;
-            }
-        }
-        for local_id in cred_tombstones_done {
-            v.data_mut().credentials.retain(|c| c.id != local_id);
-        }
-        for (sent, groups) in cred_groups_sent {
-            if let Some(c) = v
-                .data_mut()
-                .credentials
-                .iter_mut()
-                .find(|c| c.id == sent.id && !c.deleted)
-            {
-                sync::clear_sent_groups(c, &sent, &groups);
-            }
-        }
-        if let Some(me) = me {
-            if let Some(lang) = me.get("language").and_then(|l| l.as_str()) {
-                if !lang.is_empty() {
-                    v.set_linked_language(lang.to_string());
-                }
-            }
-            if let Some(field) = me.get("plan_max_credentials") {
-                v.set_plan_max_credentials(field.as_i64());
-            }
-            if let Some(id) = me.get("id").and_then(|x| x.as_str()) {
-                v.set_linked_user_id(Some(id.to_string()));
-            }
-        }
-
-        let blob = pull.policy.as_ref().and_then(|value| {
-            if value.is_null() {
-                None
-            } else {
-                serde_json::to_string(value).ok()
-            }
-        });
-        let (next_policy, _outcome) = crate::policy::apply_response(
-            v.client_policy().cloned(),
-            blob.as_deref(),
-            pull.org_access.as_deref(),
-            v.linked_user_id(),
-            now,
-        );
-        v.set_client_policy(next_policy);
-
-        v.set_last_sync_at(now);
-        v.set_last_server_check(now);
-        v.set_server_denied(false);
-        v.save().map_err(map_vault_err)?;
-    }
-
-    if report.errors.is_empty() {
-        set_needs_reauth(state, false);
-    }
-    Ok(report)
-}
-
-enum FolderJob {
-    Create {
-        local_id: uuid::Uuid,
-        name: String,
-    },
-    Update {
-        local_id: uuid::Uuid,
-        server_id: String,
-        name: String,
-    },
-    Delete {
-        local_id: uuid::Uuid,
-        server_id: String,
-    },
-}
-
-enum CredentialJob {
-    Create {
-        local_id: uuid::Uuid,
-        payload: serde_json::Value,
-        sent: Box<Credential>,
-        folders_sent: bool,
-    },
-    Update {
-        server_id: String,
-        plan: sync::UpdatePlan,
-        sent: Box<Credential>,
-    },
-    Delete {
-        local_id: uuid::Uuid,
-        server_id: String,
-    },
-}
-
-enum ApiErr {
-    Unauthorized,
-    Unlinked,
-    Detail(String),
-    Network,
-    RelinkRequired,
-}
-
-fn link_snapshot(state: &AppState) -> Result<(String, String, sync::LinkIdentity), String> {
-    let g = lock_state(state)?;
-    let v = g.as_ref().ok_or("locked")?;
-    let link = sync::link_identity(v.data()).ok_or("not_linked")?;
-    Ok((
-        v.server_url().unwrap_or(DEFAULT_SERVER_URL).to_string(),
-        v.access_token().unwrap_or_default().to_string(),
-        link,
-    ))
-}
-
-fn unlinked_code(state: &AppState, app: &tauri::AppHandle, link: &sync::LinkIdentity) -> String {
-    if apply_remote_unlink(state, app, link) {
-        UNLINKED_ERR.to_string()
-    } else {
-        "not_linked".to_string()
-    }
-}
-
-fn send_api_once(
-    client: &reqwest::blocking::Client,
-    server: &str,
-    method: &str,
-    path: &str,
-    token: &str,
-    body: Option<&serde_json::Value>,
-    tp: &TransportCtx,
-) -> Result<serde_json::Value, ApiErr> {
-    let (status, text) = match api_exchange(client, server, method, path, token, body, tp) {
-        Ok(answer) => answer,
-        Err(HttpErr::Transport) => return Err(ApiErr::Network),
-        Err(HttpErr::TransportDowngraded) => return Err(ApiErr::Detail(TRANSPORT_ERR.to_string())),
-        Err(_) => return Err(ApiErr::Detail("request_failed".to_string())),
-    };
-    api_answer(status, &text)
-}
-
-fn api_answer(status: u16, text: &str) -> Result<serde_json::Value, ApiErr> {
-    match status {
-        200..=299 => Ok(serde_json::from_str(text).unwrap_or(serde_json::Value::Null)),
-        _ if asks_for_relink(status, text) => Err(ApiErr::RelinkRequired),
-        401 => {
-            if crate::sync::wipes_account_data(Some(401), text) {
-                Err(ApiErr::Unlinked)
-            } else {
-                Err(ApiErr::Unauthorized)
-            }
-        }
-        _ => {
-            let body: serde_json::Value =
-                serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
-            let code = body
-                .get("detail")
-                .and_then(|d| d.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "request_failed".to_string());
-            Err(ApiErr::Detail(code))
-        }
-    }
-}
-
-fn authed_api(
-    state: &AppState,
-    app: &tauri::AppHandle,
-    client: &reqwest::blocking::Client,
-    method: &str,
-    path: &str,
-    body: Option<&serde_json::Value>,
-) -> Result<serde_json::Value, String> {
-    let (server, token, link) = link_snapshot(state)?;
-    let tp = sealed_transport(state)?;
-    mark_server_contact(state);
-    match send_api_once(client, &server, method, path, &token, body, &tp) {
-        Ok(v) => {
-            net_observe(state, true);
-            Ok(v)
-        }
-        Err(ApiErr::Detail(code)) => {
-            net_observe(state, true);
-            Err(code)
-        }
-        Err(ApiErr::Network) => {
-            net_observe(state, false);
-            Err("network_error".to_string())
-        }
-        Err(ApiErr::RelinkRequired) => {
-            net_observe(state, true);
-            Err(require_relink(state))
-        }
-        Err(ApiErr::Unlinked) => Err(unlinked_code(state, app, &link)),
-        Err(ApiErr::Unauthorized) => match refresh_token(client, &server, &token, &tp) {
-            RefreshOutcome::Token {
-                token: new_token,
-                server_public_key,
-            } => {
-                persist_refresh(state, &link, new_token.clone(), server_public_key);
-                set_needs_reauth(state, false);
-                match send_api_once(client, &server, method, path, &new_token, body, &tp) {
-                    Ok(v) => Ok(v),
-                    Err(ApiErr::Detail(code)) => Err(code),
-                    Err(ApiErr::Unlinked) => Err(unlinked_code(state, app, &link)),
-                    Err(ApiErr::RelinkRequired) => Err(require_relink(state)),
-                    _ => Err("request_failed".to_string()),
-                }
-            }
-            RefreshOutcome::Unlinked => Err(unlinked_code(state, app, &link)),
-            RefreshOutcome::Refused => {
-                set_needs_reauth(state, true);
-                Err("reauth_required".to_string())
-            }
-            RefreshOutcome::Unreachable => {
-                net_observe(state, false);
-                Err("network_error".to_string())
-            }
-            RefreshOutcome::Downgraded => Err(TRANSPORT_ERR.to_string()),
-        },
-    }
-}
-
-pub const BACKGROUND_TICK_SECONDS: u64 = 30;
-
-pub const HEARTBEAT_MIN_GAP_SECONDS: u64 = 90;
-
-fn mark_server_contact(state: &AppState) {
-    if let Ok(mut last) = state.last_server_contact.lock() {
-        *last = now_unix();
-    }
-}
-
-fn since_server_contact(state: &AppState) -> u64 {
-    let last = state.last_server_contact.lock().map(|g| *g).unwrap_or(0);
-    now_unix().saturating_sub(last)
-}
-
-pub fn heartbeat_tick(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let state = app.state::<AppState>();
-
-    let linked = state
-        .vault
-        .lock()
-        .map(|g| g.as_ref().is_some_and(|v| v.is_linked()))
-        .unwrap_or(false);
-    if !linked {
-        return;
-    }
-    if since_server_contact(&state) < HEARTBEAT_MIN_GAP_SECONDS {
-        return;
-    }
-
-    if !net_begin(&state, NetDuty::Heartbeat, false) {
-        return;
-    }
-    let client = http_client();
-    let res = authed_api(&state, app, &client, "GET", "/api/users/me", None);
-    let reachable = !matches!(res.as_deref_err(), Some("network_error"));
-    net_finish(&state, NetDuty::Heartbeat, reachable);
-}
-
-trait AsDerefErr {
-    fn as_deref_err(&self) -> Option<&str>;
-}
-impl<T> AsDerefErr for Result<T, String> {
-    fn as_deref_err(&self) -> Option<&str> {
-        self.as_ref().err().map(|s| s.as_str())
-    }
-}
-
-#[tauri::command]
-pub async fn phones_list(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    off_thread(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        let client = http_client();
-        authed_api(&state, &app, &client, "GET", "/api/users/me/phones", None)
-    })
-    .await?
-}
-
-#[tauri::command]
-pub async fn account_info(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    off_thread(move || account_info_blocking(&app)).await?
-}
-
-fn account_info_blocking(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
-    use tauri::Manager;
-    let state = app.state::<AppState>();
-    let client = http_client();
-    let me = authed_api(&state, app, &client, "GET", "/api/users/me", None)?;
-    if let Some(field) = me.get("plan_max_credentials") {
-        if let Ok(mut g) = state.vault.lock() {
-            if let Some(v) = g.as_mut() {
-                v.set_plan_max_credentials(field.as_i64());
-                let _ = v.save();
-            }
-        }
-    }
-    Ok(me)
-}
-
-#[tauri::command]
-pub async fn phone_update_pin(
-    app: tauri::AppHandle,
-    id: Uuid,
-    pin: String,
-    password: String,
-) -> Result<serde_json::Value, String> {
-    off_thread(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        let client = http_client();
-        let path = format!("/api/users/me/phones/{}/pin", id);
-        let body = json!({ "pin": pin, "password": password });
-        authed_api(&state, &app, &client, "PATCH", &path, Some(&body))
-    })
-    .await?
-}
-
-#[tauri::command]
-pub async fn phone_reveal_pin(
-    app: tauri::AppHandle,
-    id: Uuid,
-    password: String,
-) -> Result<serde_json::Value, String> {
-    off_thread(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        let client = http_client();
-        let path = format!("/api/users/me/phones/{}/reveal", id);
-        let body = json!({ "password": password });
-        authed_api(&state, &app, &client, "POST", &path, Some(&body))
-    })
-    .await?
-}
-
-#[tauri::command]
-pub async fn phone_set_credentials(
-    app: tauri::AppHandle,
-    id: Uuid,
-    csv: Option<String>,
-) -> Result<serde_json::Value, String> {
-    off_thread(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        let client = http_client();
-        let path = format!("/api/users/me/phones/{}/credential", id);
-        let body = json!({ "totp_credential_ids": csv });
-        authed_api(&state, &app, &client, "PATCH", &path, Some(&body))
-    })
-    .await?
 }
 
 #[derive(Serialize)]
@@ -3110,6 +779,7 @@ pub fn discard_crash_report(state: State<'_, AppState>, name: String) -> Result<
 }
 
 const CRASH_LOG_MAX_BYTES: usize = 60_000;
+const CRASH_UPLOAD_ERR: &str = "crash_upload_failed";
 
 fn trim_crash_log(log: &str) -> &str {
     if log.len() <= CRASH_LOG_MAX_BYTES {
@@ -3141,54 +811,29 @@ fn crash_upload_body(install_id: String, log: &str) -> CrashUploadBody {
 
 #[tauri::command]
 pub async fn submit_crash_report(
+    app: AppHandle,
     server_url: Option<String>,
-    install_id: String,
     log: String,
 ) -> Result<(), String> {
-    off_thread(move || {
-        let server = normalize_server(server_url);
-        let resp = http_client()
-            .post(join(&server, "/api/v1/desktop/crash"))
-            .json(&crash_upload_body(install_id, &log))
-            .send()
-            .map_err(|_| "crash_upload_failed".to_string())?;
-        if resp.status().is_success() {
-            Ok(())
-        } else {
-            Err("crash_upload_failed".to_string())
+    with_core(app, move |s| {
+        let install_id = s.core.install_state()?.install_id;
+        let body = serde_json::to_vec(&crash_upload_body(install_id, &log))
+            .map_err(|_| CoreError::new(CRASH_UPLOAD_ERR))?;
+        let request = HttpRequest {
+            method: "POST".to_string(),
+            url: join(&normalize_server(server_url), "/api/v1/desktop/crash"),
+            headers: vec![
+                HttpHeader::new("X-App-Version", env!("CARGO_PKG_VERSION")),
+                HttpHeader::new("Content-Type", "application/json"),
+            ],
+            body: Some(body),
+        };
+        match s.http.send(request) {
+            Ok(response) if (200..300).contains(&response.status) => Ok(()),
+            _ => Err(CRASH_UPLOAD_ERR.into()),
         }
     })
-    .await?
-}
-
-fn analytics_user_agent() -> String {
-    format!("CodeSheshDesktop/{}", env!("CARGO_PKG_VERSION"))
-}
-
-#[tauri::command]
-pub async fn submit_analytics_event(
-    base_url: String,
-    event: serde_json::Value,
-) -> Result<(), String> {
-    off_thread(move || send_analytics_event_blocking(base_url, event)).await?
-}
-
-fn send_analytics_event_blocking(base_url: String, event: serde_json::Value) -> Result<(), String> {
-    if base_url.trim().is_empty() {
-        return Err("analytics_not_configured".to_string());
-    }
-    let base = normalize_server(Some(base_url));
-    let resp = http_client()
-        .post(join(&base, "/api/send"))
-        .header(reqwest::header::USER_AGENT, analytics_user_agent())
-        .json(&event)
-        .send()
-        .map_err(|_| "analytics_send_failed".to_string())?;
-    if resp.status().is_success() {
-        Ok(())
-    } else {
-        Err("analytics_send_failed".to_string())
-    }
+    .await
 }
 
 #[derive(Serialize)]
@@ -3202,11 +847,25 @@ pub fn os_locale() -> String {
     sys_locale::get_locale().unwrap_or_default()
 }
 
-fn os_version_string() -> String {
+const FIRST_WINDOWS_11_BUILD: u64 = 22000;
+
+pub(crate) fn os_version_string() -> String {
     let info = os_info::get();
-    match info.os_type() {
-        os_info::Type::Unknown => std::env::consts::OS.to_string(),
-        _ => format!("{} {}", info.os_type(), info.version()),
+    describe_os(info.os_type(), info.version())
+}
+
+fn describe_os(os_type: os_info::Type, version: &os_info::Version) -> String {
+    match (os_type, version) {
+        (os_info::Type::Unknown, _) => std::env::consts::OS.to_string(),
+        (os_info::Type::Windows, os_info::Version::Semantic(10, 0, build))
+            if *build >= FIRST_WINDOWS_11_BUILD =>
+        {
+            format!("Windows 11 ({build})")
+        }
+        (os_info::Type::Windows, os_info::Version::Semantic(10, 0, build)) => {
+            format!("Windows 10 ({build})")
+        }
+        _ => format!("{os_type} {version}"),
     }
 }
 
@@ -3214,7 +873,7 @@ fn runtime_os_string() -> String {
     format!("{} ({})", os_version_string(), std::env::consts::ARCH)
 }
 
-fn device_hostname() -> String {
+pub(crate) fn device_hostname() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_default()
@@ -3228,77 +887,37 @@ pub fn app_runtime_info() -> Result<AppInfoDto, String> {
     })
 }
 
-fn current_exe_dir() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_string()))
-        .unwrap_or_default()
-}
-
-fn persist_install(state: &AppState, next: &crate::install::InstallState) {
-    if state.vault_path.exists() {
-        let _ = crate::vault::write_install_header(&state.vault_path, next);
-    }
-}
-
-fn ensure_install(state: &AppState) -> crate::install::InstallState {
-    use crate::install;
-
-    let mut guard = match state.install.lock() {
-        Ok(g) => g,
-        Err(_) => {
-            return install::InstallState {
-                install_id: Uuid::new_v4().to_string(),
-                exe_dir: current_exe_dir(),
-                ..Default::default()
-            }
-        }
-    };
-    if let Some(cached) = guard.as_ref() {
-        return cached.clone();
-    }
-
-    let stored = crate::vault::read_install_header(&state.vault_path);
-    let exe_dir = current_exe_dir();
-    let (resolved, origin) =
-        install::resolve_install(stored, &exe_dir, || Uuid::new_v4().to_string());
-    if origin.needs_save() {
-        persist_install(state, &resolved);
-    }
-    *guard = Some(resolved.clone());
-    resolved
-}
-
-fn store_install(state: &AppState, next: crate::install::InstallState) {
-    persist_install(state, &next);
-    if let Ok(mut guard) = state.install.lock() {
-        *guard = Some(next);
-    }
+#[tauri::command]
+pub async fn install_id(app: AppHandle) -> Result<String, String> {
+    with_core(app, |s| Ok(s.core.install_state()?.install_id)).await
 }
 
 #[tauri::command]
-pub fn install_id(state: State<'_, AppState>) -> Result<String, String> {
-    Ok(ensure_install(&state).install_id)
-}
-
-#[tauri::command]
-pub fn forced_update_skips(
-    state: State<'_, AppState>,
+pub async fn forced_update_skips(
+    app: AppHandle,
     version: String,
 ) -> Result<crate::install::SkipState, String> {
-    let install = ensure_install(&state);
-    Ok(crate::install::skip_state(&install, &version))
+    with_core(app, move |s| {
+        Ok(crate::install::skip_state(
+            &s.core.install_state()?,
+            &version,
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn forced_update_skip(
-    state: State<'_, AppState>,
+pub async fn forced_update_skip(
+    app: AppHandle,
     version: String,
 ) -> Result<crate::install::SkipState, String> {
-    let mut install = ensure_install(&state);
-    let result = crate::install::record_skip(&mut install, &version);
-    store_install(&state, install);
-    Ok(result)
+    with_core(app, move |s| {
+        let mut install = s.core.install_state()?;
+        let result = crate::install::record_skip(&mut install, &version);
+        s.core.update_install_state(install)?;
+        Ok(result)
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -3330,38 +949,15 @@ impl UpdateCheckDto {
     }
 }
 
-fn resolve_update_base(state: &AppState) -> String {
-    let from_vault = match state.vault.lock() {
-        Ok(g) => match g.as_ref() {
-            Some(v) if v.is_linked() => Some(normalize_server(v.server_url().map(String::from))),
-            _ => None,
-        },
-        Err(_) => None,
-    };
-
-    if let Some(base) = from_vault {
-        if let Ok(mut cached) = state.update_base.lock() {
-            *cached = Some(base.clone());
-        }
-        return base;
-    }
-
-    state
-        .update_base
-        .lock()
-        .ok()
-        .and_then(|c| c.clone())
-        .unwrap_or_else(|| DEFAULT_SERVER_URL.to_string())
-}
-
 fn update_endpoint(
-    state: &AppState,
+    core: &Core,
+    portable: bool,
     channel: crate::updater::UpdateChannel,
     lang: &str,
     install_id: Option<String>,
     os: Option<String>,
 ) -> (String, String) {
-    let base = resolve_update_base(state);
+    let base = core.update_base();
     let install_id = install_id.unwrap_or_default();
     let os = match os {
         Some(s) if !s.trim().is_empty() => s,
@@ -3370,7 +966,7 @@ fn update_endpoint(
     let url = crate::updater::build_update_url(
         &base,
         env!("CARGO_PKG_VERSION"),
-        state.portable,
+        portable,
         channel,
         "x64",
         lang,
@@ -3398,7 +994,8 @@ pub async fn check_for_update(
 
     let channel = crate::updater::UpdateChannel::parse(channel.as_deref().unwrap_or("stable"));
     let (from_server, url) = update_endpoint(
-        &state,
+        &state.core,
+        state.portable,
         channel,
         lang.as_deref().unwrap_or("he"),
         install_id,
@@ -3480,51 +1077,6 @@ pub async fn check_for_update(
     }
 }
 
-#[derive(Serialize, Deserialize, Default)]
-pub struct DesktopConfigDto {
-    #[serde(default)]
-    umami_url: String,
-    #[serde(default)]
-    umami_website_id: String,
-    #[serde(default)]
-    from_server: String,
-}
-
-#[tauri::command]
-pub async fn fetch_desktop_config(app: tauri::AppHandle) -> Result<DesktopConfigDto, String> {
-    off_thread(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        if !net_begin(&state, NetDuty::Config, false) {
-            return Err("config_skipped".to_string());
-        }
-        let out = fetch_desktop_config_blocking(&state);
-        net_finish(
-            &state,
-            NetDuty::Config,
-            !matches!(out.as_deref_err(), Some("config_fetch_failed")),
-        );
-        out
-    })
-    .await?
-}
-
-fn fetch_desktop_config_blocking(state: &AppState) -> Result<DesktopConfigDto, String> {
-    let base = resolve_update_base(state);
-    let url = crate::updater::build_config_url(&base);
-    let client = http_client();
-    let resp = client
-        .get(&url)
-        .send()
-        .map_err(|_| "config_fetch_failed".to_string())?;
-    if !resp.status().is_success() {
-        return Err("config_fetch_failed".to_string());
-    }
-    let mut dto: DesktopConfigDto = resp.json().map_err(|_| "config_fetch_failed".to_string())?;
-    dto.from_server = base;
-    Ok(dto)
-}
-
 #[derive(Clone, Serialize)]
 struct UpdateProgress<'a> {
     phase: &'a str,
@@ -3560,7 +1112,14 @@ fn portable_install(
         &format!("portable install into {}", current_exe.display()),
     );
 
-    let staged = crate::selfupdate::stage_update(bytes, signature, true, &current_exe, log)?;
+    let staged = crate::selfupdate::stage_update(
+        bytes,
+        signature,
+        crate::selfupdate::UPDATER_PUBKEY_B64,
+        true,
+        &current_exe,
+        log,
+    )?;
     let hidden = app
         .get_webview_window("main")
         .and_then(|w| w.is_visible().ok())
@@ -3593,7 +1152,8 @@ pub async fn install_update(
 
     let channel = crate::updater::UpdateChannel::parse(channel.as_deref().unwrap_or("stable"));
     let (_base, url) = update_endpoint(
-        &state,
+        &state.core,
+        state.portable,
         channel,
         lang.as_deref().unwrap_or("he"),
         install_id,
@@ -3974,11 +1534,7 @@ pub mod titlebar {
     }
 }
 
-#[tauri::command]
-pub fn set_titlebar_rtl(app: AppHandle, rtl: bool) -> Result<bool, String> {
-    let Some(window) = app.get_webview_window("main") else {
-        return Ok(false);
-    };
+fn apply_titlebar_direction(window: &tauri::WebviewWindow, rtl: bool) -> Result<bool, String> {
     #[cfg(windows)]
     {
         let hwnd = window
@@ -3994,12 +1550,65 @@ pub fn set_titlebar_rtl(app: AppHandle, rtl: bool) -> Result<bool, String> {
     }
 }
 
-pub fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+#[tauri::command]
+pub fn set_titlebar_rtl(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rtl: bool,
+) -> Result<bool, String> {
+    state.titlebar_rtl.store(rtl, Ordering::Relaxed);
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(false);
+    };
+    apply_titlebar_direction(&window, rtl)
+}
+
+fn show_main_window(app: &AppHandle, show: Show) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let state = app.state::<AppState>();
+    let _ = apply_titlebar_direction(&window, state.titlebar_rtl.load(Ordering::Relaxed));
+    if show == Show::Focused {
+        let _ = window.set_focus();
     }
+}
+
+pub fn show_main(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let show = handle
+            .state::<AppState>()
+            .main_window_gate
+            .lock()
+            .ok()
+            .and_then(|mut gate| gate.request());
+        if let Some(show) = show {
+            show_main_window(&handle, show);
+        }
+    });
+}
+
+pub fn open_main_window_gate(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let show = handle
+            .state::<AppState>()
+            .main_window_gate
+            .lock()
+            .ok()
+            .and_then(|mut gate| gate.open());
+        if let Some(show) = show {
+            show_main_window(&handle, show);
+        }
+    });
+}
+
+#[tauri::command(async)]
+pub fn main_window_ready(app: AppHandle) {
+    open_main_window_gate(&app);
 }
 
 pub fn toggle_palette(app: &AppHandle) {
@@ -4209,27 +1818,22 @@ pub struct AutoTypeOutcome {
 pub fn auto_type(
     app: AppHandle,
     state: State<'_, AppState>,
-    credential_id: Uuid,
+    credential_id: String,
     press_enter: bool,
     copy: bool,
 ) -> Result<AutoTypeOutcome, String> {
-    let (secret, algorithm, digits, period) = {
-        let guard = lock_state(&state)?;
-        let vault = guard.as_ref().ok_or("locked")?;
-        if vault.codes_locked(now_unix() as i64) {
-            return Err(SERVER_CHECK_ERR.to_string());
-        }
-        let c = vault.get_credential(credential_id).ok_or("not_found")?;
-        (
-            c.secret_base32.clone(),
-            c.algorithm.clone(),
-            c.digits,
-            c.period,
-        )
-    };
-
-    totp::generate(&secret, &algorithm, digits, period, now_unix())
-        .map_err(|_| "invalid_secret".to_string())?;
+    let period = state
+        .core
+        .codes_now()
+        .map_err(code)?
+        .into_iter()
+        .find(|c| c.id == credential_id)
+        .map(|c| c.period)
+        .ok_or("not_found")?;
+    state
+        .core
+        .code_for(credential_id.clone(), now_unix())
+        .map_err(code)?;
 
     let target = state.autotype_target.lock().map(|g| *g).unwrap_or(0);
     let will_type = fgwin::is_usable(target);
@@ -4247,7 +1851,7 @@ pub fn auto_type(
         std::thread::sleep(std::time::Duration::from_millis(120));
 
         let mut now = now_unix();
-        let remaining = totp::seconds_remaining(period, now);
+        let remaining = shesh_core::totp::seconds_remaining(period, now);
         if remaining < 3 {
             std::thread::sleep(std::time::Duration::from_secs(remaining + 1));
             now = now_unix();
@@ -4256,7 +1860,7 @@ pub fn auto_type(
         let aimed = will_type && fgwin::restore_foreground(target);
         std::thread::sleep(std::time::Duration::from_millis(80));
 
-        let Ok(code) = totp::generate(&secret, &algorithm, digits, period, now) else {
+        let Ok(code) = app.state::<AppState>().core.code_for(credential_id, now) else {
             return;
         };
 
@@ -4300,554 +1904,6 @@ pub fn auto_type(
 }
 
 #[cfg(test)]
-mod import_export_tests {
-    use super::*;
-    use crate::portable;
-
-    fn tmp_vault_path(name: &str) -> std::path::PathBuf {
-        let mut p = std::env::temp_dir();
-        p.push(format!("shesh-test-{}-{}.vault", name, Uuid::new_v4()));
-        p
-    }
-
-    fn cred(label: &str, account: Option<&str>, secret: &str, folders: Vec<Uuid>) -> Credential {
-        Credential {
-            id: Uuid::nil(),
-            label: label.to_string(),
-            account: account.map(String::from),
-            secret_base32: secret.to_string(),
-            algorithm: DEFAULT_ALGORITHM.to_string(),
-            digits: DEFAULT_DIGITS,
-            period: DEFAULT_PERIOD,
-            folder_ids: folders,
-            logo: None,
-            server_id: None,
-            created_at: 0,
-            updated_at: 0,
-            deleted: false,
-            is_shared: false,
-            shared_by: None,
-            collection_ids: Vec::new(),
-            server_revision: None,
-            pending: PendingEdits::default(),
-        }
-    }
-
-    fn idents(vault: &Vault) -> Vec<(String, Option<String>, String)> {
-        vault
-            .list_credentials()
-            .iter()
-            .map(|c| (c.label.clone(), c.account.clone(), c.secret_base32.clone()))
-            .collect()
-    }
-
-    fn to_dtos(items: Vec<portable::ImportItem>) -> Vec<ImportItemDto> {
-        items.into_iter().map(Into::into).collect()
-    }
-
-    fn dto(label: &str, secret: &str) -> ImportItemDto {
-        ImportItemDto {
-            label: label.into(),
-            account: None,
-            secret_base32: secret.into(),
-            logo: None,
-            tags: vec![],
-            algorithm: None,
-            digits: None,
-            period: None,
-        }
-    }
-
-    #[test]
-    fn export_then_import_into_a_fresh_vault_is_identical() {
-        let password = Uuid::new_v4().to_string();
-        for format in ["json", "csv", "uri"] {
-            let src_path = tmp_vault_path("src");
-            let mut src = Vault::create(&src_path, &password).unwrap();
-            src.add_credential(cred("GitHub", Some("octocat"), "JBSWY3DPEHPK3PXP", vec![]));
-            src.add_credential(cred("Amazon", None, "NBSWY3DPEB3W64TM", vec![]));
-            src.add_credential(cred(
-                "Acme, Inc",
-                Some("ops@acme.example"),
-                "GEZDGNBVGY3TQOJQ",
-                vec![],
-            ));
-            src.save().unwrap();
-            let before = idents(&src);
-
-            let creds = src.list_credentials();
-            let content = match format {
-                "json" => portable::export_json(&creds),
-                "csv" => portable::export_csv(&creds),
-                _ => portable::export_uris(&creds),
-            };
-
-            let dst_path = tmp_vault_path("dst");
-            let mut dst = Vault::create(&dst_path, &password).unwrap();
-            assert!(dst.list_credentials().is_empty());
-
-            let res = import_into_vault(
-                &mut dst,
-                to_dtos(portable::parse_import(&content)),
-                true,
-                None,
-                None,
-            )
-            .unwrap();
-            assert_eq!(res.imported, 3, "format {format}");
-            assert_eq!(res.skipped, 0, "format {format}");
-            assert_eq!(idents(&dst), before, "format {format} lost or changed data");
-
-            let again = import_into_vault(
-                &mut dst,
-                to_dtos(portable::parse_import(&content)),
-                true,
-                None,
-                None,
-            )
-            .unwrap();
-            assert_eq!(again.imported, 0, "format {format}");
-            assert_eq!(again.skipped, 3, "format {format}");
-            assert_eq!(idents(&dst).len(), 3, "format {format}");
-
-            let _ = std::fs::remove_file(&src_path);
-            let _ = std::fs::remove_file(&dst_path);
-        }
-    }
-
-    #[test]
-    fn website_json_export_imports_cleanly() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("site");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        let site_json = r#"[
-            { "label": "GitHub (octocat)", "secret_base32": "JBSWY3DPEHPK3PXP", "logo": "github", "issuer": "Shesh" },
-            { "label": "Amazon", "secret_base32": "NBSWY3DPEB3W64TM", "logo": null, "issuer": "Shesh" }
-        ]"#;
-        let res = import_into_vault(
-            &mut vault,
-            to_dtos(portable::parse_import(site_json)),
-            true,
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(res.imported, 2);
-        assert_eq!(
-            idents(&vault)
-                .iter()
-                .map(|(l, _, _)| l.clone())
-                .collect::<Vec<_>>(),
-            vec!["GitHub (octocat)".to_string(), "Amazon".to_string()]
-        );
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn ente_tags_become_folders() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("tags");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        let existing = vault.add_folder("Work");
-
-        let ente = "otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXP&issuer=GitHub\
-                    &codeDisplay=%7B%22tags%22%3A%5B%22Work%22%2C%22Dev%22%5D%7D\n\
-                    otpauth://totp/Amazon:shopper@example.com?secret=NBSWY3DPEB3W64TM&issuer=Amazon\
-                    &codeDisplay=%7B%22tags%22%3A%5B%22Work%22%5D%7D";
-        let res = import_into_vault(
-            &mut vault,
-            to_dtos(portable::parse_import(ente)),
-            true,
-            None,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(res.imported, 2);
-        assert_eq!(
-            res.folders_created, 1,
-            "only the missing 'Dev' folder is new"
-        );
-        assert_eq!(vault.list_folders().len(), 2);
-
-        let dev = vault
-            .list_folders()
-            .iter()
-            .find(|f| f.name == "Dev")
-            .map(|f| f.id)
-            .expect("Dev folder");
-
-        let creds = vault.list_credentials();
-        let github = creds.iter().find(|c| c.label == "GitHub").unwrap();
-        assert!(github.folder_ids.contains(&existing));
-        assert!(github.folder_ids.contains(&dev));
-        let amazon = creds.iter().find(|c| c.label == "Amazon").unwrap();
-        assert_eq!(amazon.folder_ids, vec![existing]);
-
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn ente_tags_are_named_the_way_the_server_names_folders() {
-        let path = tmp_vault_path("tag-names");
-        let mut vault = Vault::create(&path, &Uuid::new_v4().to_string()).unwrap();
-        let existing = vault.add_folder("Work");
-        let secret = data_encoding::BASE32_NOPAD.encode(&rand::random::<[u8; 10]>());
-        let mut github = dto("GitHub", &secret);
-        github.tags = vec!["\u{1c}Work\u{1f}".into(), "\u{1c}\u{1f}".into()];
-
-        let res = import_into_vault(&mut vault, vec![github], true, None, None).unwrap();
-
-        assert_eq!(res.imported, 1);
-        assert_eq!(res.folders_created, 0);
-        assert_eq!(vault.list_folders().len(), 1);
-        assert_eq!(vault.list_credentials()[0].folder_ids, vec![existing]);
-
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn invalid_secrets_are_skipped() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("bad");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        let items = vec![dto("Good", "JBSWY3DPEHPK3PXP"), dto("Bad", "not-base32!!")];
-        let res = import_into_vault(&mut vault, items, true, None, None).unwrap();
-        assert_eq!(res.imported, 1);
-        assert_eq!(res.skipped, 1);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    fn quota_items(n: usize) -> Vec<ImportItemDto> {
-        const SECRETS: [&str; 6] = [
-            "JBSWY3DPEHPK3PXP",
-            "KRSXG5CTMVRXEZLU",
-            "MFRGGZDFMZTWQ2LK",
-            "NBSWY3DPEB3W64TM",
-            "ONSWG4TFOQ======",
-            "PB2WY3DPO5XXE3DE",
-        ];
-        (0..n)
-            .map(|i| dto(&format!("Site {i}"), SECRETS[i % SECRETS.len()]))
-            .collect()
-    }
-
-    #[test]
-    fn an_import_stops_at_the_plan_quota() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("quota");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        let res = import_into_vault(&mut vault, quota_items(5), true, Some(2), Some(5)).unwrap();
-        assert_eq!(res.imported, 2);
-        assert_eq!(res.limit_skipped, 3);
-        assert_eq!(res.limit_max, Some(5));
-        assert_eq!(res.skipped, 0, "the quota drop is NOT a duplicate skip");
-        assert_eq!(vault.list_credentials().len(), 2);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn an_import_into_a_full_plan_imports_nothing() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("quota-full");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        let res = import_into_vault(&mut vault, quota_items(3), true, Some(0), Some(5)).unwrap();
-        assert_eq!(res.imported, 0);
-        assert_eq!(res.limit_skipped, 3);
-        assert_eq!(res.limit_max, Some(5));
-        assert!(vault.list_credentials().is_empty());
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn duplicates_do_not_consume_the_quota() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("quota-dup");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        import_into_vault(&mut vault, quota_items(2), true, None, None).unwrap();
-
-        let res = import_into_vault(&mut vault, quota_items(3), true, Some(1), Some(3)).unwrap();
-        assert_eq!(res.imported, 1);
-        assert_eq!(res.skipped, 2);
-        assert_eq!(res.limit_skipped, 0);
-        assert_eq!(res.limit_max, None);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn no_quota_means_no_cap() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("quota-none");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        let res = import_into_vault(&mut vault, quota_items(6), true, None, None).unwrap();
-        assert_eq!(res.imported, 6);
-        assert_eq!(res.limit_skipped, 0);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_local_only_vault_has_no_quota() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("quota-local");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        import_into_vault(&mut vault, quota_items(6), true, None, None).unwrap();
-        assert_eq!(credential_quota_left(&vault), None);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_linked_vault_reports_its_remaining_quota() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("quota-linked");
-        let mut vault = Vault::create(&path, &password).unwrap();
-        vault.set_link(
-            "https://example.test".into(),
-            "token".into(),
-            Some("a@b.c".into()),
-            None,
-        );
-        assert_eq!(credential_quota_left(&vault), None);
-
-        vault.set_plan_max_credentials(Some(5));
-        import_into_vault(&mut vault, quota_items(4), true, Some(5), Some(5)).unwrap();
-        assert_eq!(credential_quota_left(&vault), Some(1));
-
-        import_into_vault(&mut vault, quota_items(6), true, Some(1), Some(5)).unwrap();
-        assert_eq!(credential_quota_left(&vault), Some(0));
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_non_default_credential_keeps_its_parameters_through_export_and_import() {
-        let password = Uuid::new_v4().to_string();
-        for format in ["json", "csv", "uri"] {
-            let src_path = tmp_vault_path("params-src");
-            let mut src = Vault::create(&src_path, &password).unwrap();
-            let mut github = cred("GitHub", Some("octocat"), "JBSWY3DPEHPK3PXP", vec![]);
-            github.algorithm = "SHA256".to_string();
-            github.digits = 8;
-            github.period = 60;
-            src.add_credential(github);
-            let mut acme = cred("Acme", None, "GEZDGNBVGY3TQOJQ", vec![]);
-            acme.algorithm = "SHA512".to_string();
-            acme.digits = 7;
-            acme.period = 15;
-            src.add_credential(acme);
-            src.add_credential(cred("Amazon", None, "NBSWY3DPEB3W64TM", vec![]));
-            src.save().unwrap();
-
-            let creds = src.list_credentials();
-            let content = match format {
-                "json" => portable::export_json(&creds),
-                "csv" => portable::export_csv(&creds),
-                _ => portable::export_uris(&creds),
-            };
-
-            let dst_path = tmp_vault_path("params-dst");
-            let mut dst = Vault::create(&dst_path, &password).unwrap();
-            let res = import_into_vault(
-                &mut dst,
-                to_dtos(portable::parse_import(&content)),
-                true,
-                None,
-                None,
-            )
-            .unwrap();
-            assert_eq!(res.imported, 3, "format {format}");
-
-            let got: Vec<(String, String, u32, u64)> = dst
-                .list_credentials()
-                .iter()
-                .map(|c| (c.label.clone(), c.algorithm.clone(), c.digits, c.period))
-                .collect();
-            assert_eq!(
-                got,
-                vec![
-                    ("GitHub".into(), "SHA256".to_string(), 8, 60),
-                    ("Acme".into(), "SHA512".to_string(), 7, 15),
-                    ("Amazon".into(), "SHA1".to_string(), 6, 30),
-                ],
-                "format {format} lost the TOTP parameters"
-            );
-
-            let _ = std::fs::remove_file(&src_path);
-            let _ = std::fs::remove_file(&dst_path);
-        }
-    }
-
-    #[test]
-    fn parameters_from_the_ui_layer_are_normalized_not_trusted() {
-        let password = Uuid::new_v4().to_string();
-        let path = tmp_vault_path("params-dto");
-        let mut vault = Vault::create(&path, &password).unwrap();
-
-        let mut good = dto("Good", "JBSWY3DPEHPK3PXP");
-        good.algorithm = Some("sha256".into());
-        good.digits = Some(8);
-        good.period = Some(60);
-
-        let mut junk = dto("Junk", "KRSXG5CTMVRXEZLU");
-        junk.algorithm = Some("MD5".into());
-        junk.digits = Some(99);
-        junk.period = Some(0);
-
-        let res = import_into_vault(&mut vault, vec![good, junk], true, None, None).unwrap();
-        assert_eq!(res.imported, 2);
-        assert_eq!(res.skipped, 0);
-
-        let creds = vault.list_credentials();
-        let good = creds.iter().find(|c| c.label == "Good").unwrap();
-        assert_eq!(
-            (good.algorithm.as_str(), good.digits, good.period),
-            ("SHA256", 8, 60)
-        );
-        let junk = creds.iter().find(|c| c.label == "Junk").unwrap();
-        assert_eq!(
-            (junk.algorithm.as_str(), junk.digits, junk.period),
-            (DEFAULT_ALGORITHM, DEFAULT_DIGITS, DEFAULT_PERIOD)
-        );
-
-        for c in vault.list_credentials() {
-            assert!(
-                totp::generate(&c.secret_base32, &c.algorithm, c.digits, c.period, 0).is_ok(),
-                "{} does not generate",
-                c.label
-            );
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_period_above_120_seconds_is_skipped_on_import_not_stored_as_30() {
-        let path = tmp_vault_path("params-period-ceiling");
-        let password = uuid::Uuid::new_v4().to_string();
-        let secret = || data_encoding::BASE32_NOPAD.encode(&rand::random::<[u8; 10]>());
-        let mut vault = Vault::create(&path, &password).unwrap();
-
-        let mut ceiling = dto("Ceiling", &secret());
-        ceiling.period = Some(120);
-        let mut slow = dto("Slow", &secret());
-        slow.period = Some(150);
-
-        let res = import_into_vault(&mut vault, vec![ceiling, slow], true, None, None).unwrap();
-        assert_eq!(res.imported, 1);
-        assert_eq!(res.skipped, 1);
-        let creds = vault.list_credentials();
-        assert_eq!(creds.len(), 1);
-        assert_eq!((creds[0].label.as_str(), creds[0].period), ("Ceiling", 120));
-        assert_eq!(
-            validate_secret(&secret(), "SHA1", 6, 121),
-            Err("invalid_totp_period".to_string())
-        );
-        let _ = std::fs::remove_file(&path);
-    }
-}
-
-#[cfg(test)]
-mod server_url_tests {
-    use super::*;
-
-    #[test]
-    fn typed_link_accepts_https_and_trims_the_trailing_slash() {
-        assert_eq!(
-            vet_link_origin(Some("https://shesh.net/".into())).unwrap(),
-            "https://shesh.net"
-        );
-        assert_eq!(
-            vet_link_origin(Some("  https://self.hosted.example:8443  ".into())).unwrap(),
-            "https://self.hosted.example:8443"
-        );
-    }
-
-    #[test]
-    fn typed_link_falls_back_to_the_default_when_empty() {
-        assert_eq!(vet_link_origin(None).unwrap(), DEFAULT_SERVER_URL);
-        assert_eq!(
-            vet_link_origin(Some("   ".into())).unwrap(),
-            DEFAULT_SERVER_URL
-        );
-    }
-
-    #[test]
-    fn typed_link_refuses_plaintext_origins() {
-        for url in [
-            "http://shesh.net",
-            "http://192.0.2.10:8091",
-            "http://localhost.evil.example",
-            "ftp://shesh.net",
-        ] {
-            assert_eq!(
-                vet_link_origin(Some(url.into())).unwrap_err(),
-                "server_url_insecure",
-                "{url} must not be allowed to link"
-            );
-        }
-    }
-
-    #[test]
-    fn typed_link_allows_the_developer_loopback_over_http() {
-        for url in [
-            "http://localhost:8091",
-            "http://127.0.0.1:8091",
-            "http://[::1]:8091",
-        ] {
-            assert_eq!(vet_link_origin(Some(url.into())).unwrap(), url);
-        }
-    }
-
-    #[test]
-    fn typed_link_reads_a_bare_host_as_https() {
-        assert_eq!(
-            vet_link_origin(Some("shesh.net".into())).unwrap(),
-            "https://shesh.net"
-        );
-        assert_eq!(
-            vet_link_origin(Some("shesh.net/".into())).unwrap(),
-            "https://shesh.net"
-        );
-    }
-
-    #[test]
-    fn typed_link_reports_an_unparseable_address_separately() {
-        assert_eq!(
-            vet_link_origin(Some("https://".into())).unwrap_err(),
-            "server_url_invalid"
-        );
-    }
-
-    #[test]
-    fn normalize_server_is_untouched_for_stored_origins() {
-        assert_eq!(
-            normalize_server(Some("http://legacy.example/".into())),
-            "http://legacy.example"
-        );
-        assert_eq!(normalize_server(None), DEFAULT_SERVER_URL);
-    }
-
-    #[test]
-    fn normalize_server_keeps_the_scheme_separator() {
-        assert_eq!(normalize_server(Some("https://".into())), "https://");
-        assert_eq!(
-            normalize_server(Some("https://host/".into())),
-            "https://host"
-        );
-        assert_eq!(
-            normalize_server(Some("https://host///".into())),
-            "https://host"
-        );
-        assert_eq!(normalize_server(Some("  host//  ".into())), "host");
-        assert!(tauri::Url::parse(&normalize_server(Some("https://host/".into()))).is_ok());
-    }
-
-    #[test]
-    fn join_uses_the_same_non_greedy_trim() {
-        assert_eq!(join("https://host/", "/api/x"), "https://host/api/x");
-        assert_eq!(join("https://host", "/api/x"), "https://host/api/x");
-        assert_eq!(join("https://", "/api/x"), "https:///api/x");
-    }
-}
-
-#[cfg(test)]
 mod crash_upload_tests {
     use super::*;
 
@@ -4875,6 +1931,29 @@ mod crash_upload_tests {
         assert_eq!(json["app_version"], env!("CARGO_PKG_VERSION"));
         assert!(!json["os_version"].as_str().unwrap().is_empty());
         assert_eq!(json.as_object().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn windows_11_is_named_by_its_build_number() {
+        let version = os_info::Version::Semantic(10, 0, 26300);
+        assert_eq!(
+            describe_os(os_info::Type::Windows, &version),
+            "Windows 11 (26300)"
+        );
+        let first = os_info::Version::Semantic(10, 0, 22000);
+        assert_eq!(
+            describe_os(os_info::Type::Windows, &first),
+            "Windows 11 (22000)"
+        );
+    }
+
+    #[test]
+    fn windows_10_keeps_its_name() {
+        let version = os_info::Version::Semantic(10, 0, 19045);
+        assert_eq!(
+            describe_os(os_info::Type::Windows, &version),
+            "Windows 10 (19045)"
+        );
     }
 
     #[test]
@@ -4941,506 +2020,282 @@ mod crash_upload_tests {
 }
 
 #[cfg(test)]
-mod analytics_tests {
+mod analytics_gate_tests {
+    use std::sync::Mutex;
+
+    use shesh_core::{ClientKind, DeviceInfo, HostConfig, HttpError, HttpResponse};
+
     use super::*;
 
-    #[test]
-    fn analytics_endpoint_is_built_off_the_configured_base() {
-        assert_eq!(
-            join(
-                &normalize_server(Some("https://umami.example".into())),
-                "/api/send"
-            ),
-            "https://umami.example/api/send"
-        );
-        assert_eq!(
-            join(
-                &normalize_server(Some("https://umami.example/".into())),
-                "/api/send"
-            ),
-            "https://umami.example/api/send"
-        );
+    const UMAMI: &str = "https://umami.example.com";
+
+    struct RecordingHttp {
+        sent: Mutex<Vec<HttpRequest>>,
     }
 
-    #[test]
-    fn an_empty_base_is_refused_rather_than_defaulted() {
-        for base in ["", "   "] {
-            assert_eq!(
-                send_analytics_event_blocking(base.to_string(), json!({})).unwrap_err(),
-                "analytics_not_configured"
-            );
+    impl RecordingHttp {
+        fn new() -> RecordingHttp {
+            RecordingHttp {
+                sent: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn sent_to(&self, prefix: &str) -> Vec<HttpRequest> {
+            self.sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.url.starts_with(prefix))
+                .cloned()
+                .collect()
         }
     }
 
-    #[test]
-    fn the_user_agent_names_the_app() {
-        let ua = analytics_user_agent();
-        assert!(ua.starts_with("CodeSheshDesktop/"));
-        assert!(ua.ends_with(env!("CARGO_PKG_VERSION")));
-    }
-}
-
-#[cfg(test)]
-mod version_header_tests {
-    use super::*;
-    use std::io::{Read, Write};
-
-    fn raw_request_from(client: reqwest::blocking::Client) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!(
-            "http://{}/api/v1/desktop/sync",
-            listener.local_addr().unwrap()
-        );
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut received = Vec::new();
-            let mut chunk = [0u8; 1024];
-            while !received.windows(4).any(|w| w == b"\r\n\r\n") {
-                let n = stream.read(&mut chunk).unwrap();
-                if n == 0 {
-                    break;
-                }
-                received.extend_from_slice(&chunk[..n]);
-            }
-            stream
-                .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
-                .unwrap();
-            String::from_utf8_lossy(&received).to_lowercase()
-        });
-        let _ = client.get(url).send();
-        server.join().unwrap()
-    }
-
-    #[test]
-    fn every_request_names_this_build() {
-        let raw = raw_request_from(http_client());
-
-        assert!(raw.contains(&format!("x-app-version: {}", env!("CARGO_PKG_VERSION"))));
-        assert!(!raw.contains("x-legacy-id-map"));
-    }
-
-    #[test]
-    fn a_vault_with_number_ids_asks_for_the_map_and_still_names_this_build() {
-        let client = crate::legacy_ids::asking_for_map(http_client_builder())
-            .build()
-            .unwrap();
-
-        let raw = raw_request_from(client);
-
-        assert!(raw.contains(&format!("x-app-version: {}", env!("CARGO_PKG_VERSION"))));
-        assert!(raw.contains("x-legacy-id-map: 1"));
-    }
-}
-
-#[cfg(test)]
-mod revoke_this_device_tests {
-    use super::*;
-    use serde_json::json;
-    use std::io::{Read, Write};
-    use std::sync::mpsc;
-
-    const INSTALL_ID: &str = "this-computer-install";
-    const OWN_ROW_ID: &str = "4f1c2a3b-5d6e-4f70-8a91-b2c3d4e5f607";
-    const OTHER_ROW_ID: &str = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d";
-
-    fn header_value(head: &str, name: &str) -> String {
-        head.lines()
-            .find_map(|line| {
-                let (key, value) = line.split_once(':')?;
-                key.trim()
-                    .eq_ignore_ascii_case(name)
-                    .then(|| value.trim().to_string())
+    impl Http for RecordingHttp {
+        fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            let body = if request.url.ends_with("/api/v1/desktop/config") {
+                format!("{{\"umami_url\":\"{UMAMI}\",\"umami_website_id\":\"site-1\"}}")
+            } else {
+                String::new()
+            };
+            self.sent.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: body.into_bytes(),
             })
-            .unwrap_or_default()
+        }
     }
 
-    fn serve_device_list(
-        list: Option<String>,
-        device_public_key: String,
-    ) -> (String, mpsc::Receiver<String>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let server = format!("http://{}", listener.local_addr().unwrap());
-        let (requests, received_requests) = mpsc::channel();
-        std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-                let mut received = Vec::new();
-                let mut chunk = [0u8; 1024];
-                while !received.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match stream.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => received.extend_from_slice(&chunk[..n]),
-                    }
-                }
-                let head = String::from_utf8_lossy(&received).to_string();
-                let request_line = head.lines().next().unwrap_or_default().to_string();
-                let is_get = request_line.starts_with("GET ");
-                let _ = requests.send(request_line.clone());
-                let (sealed_header, body) = match (is_get, &list) {
-                    (true, Some(list)) => {
-                        let path = request_line.split(' ').nth(1).unwrap_or_default();
-                        let nonce = header_value(&head, crate::transport::NONCE_HEADER);
-                        let aad =
-                            crate::transport::response_aad("GET", path, 200, INSTALL_ID, &nonce);
-                        let envelope = crate::transport::server_seal_response(
-                            &device_public_key,
-                            "application/json",
-                            list.as_bytes(),
-                            &aad,
-                        )
-                        .unwrap();
-                        (
-                            format!(
-                                "{}: {}\r\n",
-                                crate::transport::TRANSPORT_HEADER,
-                                crate::transport::SEALED_V1
-                            ),
-                            envelope.to_string(),
-                        )
-                    }
-                    (true, None) => continue,
-                    (false, _) => (String::new(), String::new()),
-                };
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{sealed_header}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                let _ = stream.write_all(response.as_bytes());
-            }
-        });
-        (server, received_requests)
-    }
-
-    fn this_device() -> (TransportCtx, String) {
-        let keys = crate::transport::generate_keypair();
-        (
-            TransportCtx {
-                device_private_key: keys.private_key,
-                server_public_key: crate::transport::generate_keypair().public_key,
-                device_id: INSTALL_ID.to_string(),
-            },
-            keys.public_key,
-        )
-    }
-
-    fn revoke_against(list: Option<String>) -> (DeviceRevoke, Vec<String>) {
-        let (tp, device_public_key) = this_device();
-        let (server, received_requests) = serve_device_list(list, device_public_key);
-        let revoked = revoke_this_device(&http_client(), &server, "token", &tp);
-        (revoked, received_requests.try_iter().collect())
-    }
-
-    #[test]
-    fn deletes_its_own_row_by_the_public_id_the_list_names() {
-        let (revoked, requests) = revoke_against(Some(
-            json!([
-                { "id": OTHER_ROW_ID, "install_id": "another-computer-install" },
-                { "id": OWN_ROW_ID, "install_id": INSTALL_ID },
-            ])
-            .to_string(),
-        ));
-
-        assert_eq!(revoked, DeviceRevoke::Removed);
-        assert_eq!(
-            requests,
-            vec![
-                "GET /api/users/me/desktop-devices HTTP/1.1".to_string(),
-                format!("DELETE /api/users/me/desktop-devices/{OWN_ROW_ID} HTTP/1.1"),
-            ]
-        );
-    }
-
-    #[test]
-    fn leaves_the_other_computers_alone_when_its_own_row_is_gone() {
-        let (revoked, requests) = revoke_against(Some(
-            json!([
-                { "id": OTHER_ROW_ID, "install_id": "another-computer-install" },
-            ])
-            .to_string(),
-        ));
-
-        assert_eq!(revoked, DeviceRevoke::NotRemoved);
-        assert_eq!(
-            requests,
-            vec!["GET /api/users/me/desktop-devices HTTP/1.1".to_string()]
-        );
-    }
-
-    #[test]
-    fn reports_the_server_unreachable_when_the_list_never_arrives() {
-        let (revoked, requests) = revoke_against(None);
-
-        assert_eq!(revoked, DeviceRevoke::ServerUnreachable);
-        assert_eq!(
-            requests,
-            vec!["GET /api/users/me/desktop-devices HTTP/1.1".to_string()]
-        );
-    }
-
-    #[test]
-    fn leaves_the_other_computers_alone_when_the_list_is_unreadable() {
-        let (revoked, requests) = revoke_against(Some("not a device list".to_string()));
-
-        assert_eq!(revoked, DeviceRevoke::NotRemoved);
-        assert_eq!(
-            requests,
-            vec!["GET /api/users/me/desktop-devices HTTP/1.1".to_string()]
-        );
-    }
-
-    fn linked_state(dir: &std::path::Path, server: &str) -> AppState {
-        let vault_path = dir.join("shesh.vault");
-        let mut vault = Vault::create(&vault_path, &Uuid::new_v4().to_string()).unwrap();
-        vault.set_link(server.to_string(), Uuid::new_v4().to_string(), None, None);
-        vault.save().unwrap();
-        AppState {
-            vault: Mutex::new(Some(vault)),
+    fn start(dir: &Path) -> (Core, AnalyticsGate) {
+        let gate = AnalyticsGate::for_data_dir(dir);
+        let core = Core::new(HostConfig {
+            client: ClientKind::Desktop,
             data_dir: dir.to_path_buf(),
-            vault_path,
-            portable: false,
-            background: false,
-            pending_link: Mutex::new(None),
-            needs_reauth: Mutex::new(false),
-            close_to_tray: Mutex::new(true),
-            update_base: Mutex::new(None),
-            install: Mutex::new(Some(crate::install::InstallState {
-                install_id: INSTALL_ID.to_string(),
-                ..Default::default()
-            })),
-            last_server_contact: Mutex::new(0),
-            autotype_target: Mutex::new(0),
-            net: Mutex::new(NetState::default()),
-            server_update_required: Mutex::new(false),
-            last_activity: Mutex::new(None),
-        }
+            app_version: "0.0.1".to_string(),
+            device: DeviceInfo {
+                hostname: "host".to_string(),
+                os_version: "os".to_string(),
+                arch: "x86_64".to_string(),
+            },
+        });
+        (core, gate)
     }
 
-    fn sealed_linked_state(
-        dir: &std::path::Path,
-        list: Option<String>,
-    ) -> (AppState, mpsc::Receiver<String>) {
-        let keys = crate::transport::generate_keypair();
-        let (server, requests) = serve_device_list(list, keys.public_key.clone());
-        let state = linked_state(dir, &server);
+    fn unlock(core: &Core) {
+        core.vault_create(uuid::Uuid::new_v4().to_string()).unwrap();
+    }
+
+    fn open_app(core: &Core, gate: &AnalyticsGate, http: &RecordingHttp) {
+        unlock(core);
+        gate.fetch_config(core, http).unwrap();
+        gate.track(core, "app_opened".into(), HashMap::new(), "main".into())
+            .unwrap();
+        gate.flush(core, http).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_configured_or_counted_before_the_carry_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
+
+        assert_eq!(
+            gate.fetch_config(&core, &http).unwrap_err().code(),
+            CONFIG_SKIPPED_ERR
+        );
+        assert_eq!(
+            gate.track(&core, "app_opened".into(), HashMap::new(), "main".into())
+                .unwrap_err()
+                .code(),
+            SKIPPED_ERR
+        );
+        assert_eq!(gate.flush(&core, &http).unwrap_err().code(), SKIPPED_ERR);
+        assert_eq!(
+            gate.set_enabled(&core, true).unwrap_err().code(),
+            SKIPPED_ERR
+        );
+        assert!(http.sent.lock().unwrap().is_empty());
+        assert!(!tmp.path().join("analytics.json").exists());
+    }
+
+    #[test]
+    fn nothing_is_fetched_or_sent_before_the_vault_is_unlocked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
         {
-            let mut g = state.vault.lock().unwrap();
-            let v = g.as_mut().unwrap();
-            v.set_transport_device_keys(keys.private_key, keys.public_key);
-            v.set_transport_server_public_key(crate::transport::generate_keypair().public_key);
-            v.save().unwrap();
+            let (core, gate) = start(tmp.path());
+            assert!(gate.carry_over(&core, Some("1")).unwrap());
+            core.vault_create(password.clone()).unwrap();
+            gate.fetch_config(&core, &RecordingHttp::new()).unwrap();
         }
-        (state, requests)
-    }
 
-    fn is_linked(state: &AppState) -> bool {
-        state.vault.lock().unwrap().as_ref().unwrap().is_linked()
-    }
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
+        assert!(gate.carry_over(&core, Some("1")).unwrap());
+        gate.track(&core, "app_opened".into(), HashMap::new(), "main".into())
+            .unwrap();
 
-    fn needs_reauth(state: &AppState) -> bool {
-        *state.needs_reauth.lock().unwrap()
+        assert_eq!(
+            gate.fetch_config(&core, &http).unwrap_err().code(),
+            CONFIG_SKIPPED_ERR
+        );
+        assert_eq!(gate.flush(&core, &http).unwrap_err().code(), SKIPPED_ERR);
+        assert!(http.sent.lock().unwrap().is_empty());
+
+        core.vault_unlock(password).unwrap();
+        gate.fetch_config(&core, &http).unwrap();
+        gate.flush(&core, &http).unwrap();
+        assert_eq!(http.sent_to(UMAMI).len(), 1);
     }
 
     #[test]
-    fn disconnecting_without_a_server_unlinks_here_and_says_the_server_was_unreachable() {
-        let dir = tempfile::tempdir().unwrap();
-        let (state, _requests) = sealed_linked_state(dir.path(), None);
-
-        let outcome = link_disconnect_blocking(&state).unwrap();
-
+    fn a_locked_app_still_checks_for_updates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
+        assert!(gate.carry_over(&core, Some("1")).unwrap());
         assert_eq!(
-            outcome,
-            LinkDisconnected {
-                server_unreachable: true
-            }
+            gate.fetch_config(&core, &http).unwrap_err().code(),
+            CONFIG_SKIPPED_ERR
         );
-        assert!(!is_linked(&state));
+
+        let (base, url) = update_endpoint(
+            &core,
+            false,
+            crate::updater::UpdateChannel::Stable,
+            "en",
+            Some("install-1".into()),
+            Some("os".into()),
+        );
+
+        assert_eq!(base, DEFAULT_SERVER_URL);
+        assert!(url.starts_with(&format!("{DEFAULT_SERVER_URL}/api/v1/desktop/update?")));
     }
 
     #[test]
-    fn disconnecting_with_the_server_answering_says_nothing_about_the_server() {
-        let dir = tempfile::tempdir().unwrap();
-        let (state, requests) = sealed_linked_state(
-            dir.path(),
-            Some(json!([{ "id": OWN_ROW_ID, "install_id": INSTALL_ID }]).to_string()),
-        );
+    fn an_opt_out_made_in_the_old_app_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
 
-        let outcome = link_disconnect_blocking(&state).unwrap();
+        assert!(!gate.carry_over(&core, Some("0")).unwrap());
+        open_app(&core, &gate, &http);
 
-        assert_eq!(
-            outcome,
-            LinkDisconnected {
-                server_unreachable: false
-            }
-        );
-        assert!(!is_linked(&state));
-        assert_eq!(
-            requests.try_iter().collect::<Vec<_>>(),
-            vec![
-                "GET /api/users/me/desktop-devices HTTP/1.1".to_string(),
-                format!("DELETE /api/users/me/desktop-devices/{OWN_ROW_ID} HTTP/1.1"),
-            ]
-        );
+        assert!(http.sent_to(UMAMI).is_empty());
     }
 
     #[test]
-    fn disconnecting_without_a_transport_key_unlinks_here_without_asking_the_server() {
-        let dir = tempfile::tempdir().unwrap();
-        let (server, requests) = serve_device_list(
-            Some(json!([{ "id": OWN_ROW_ID, "install_id": INSTALL_ID }]).to_string()),
-            crate::transport::generate_keypair().public_key,
-        );
-        let state = linked_state(dir.path(), &server);
+    fn an_opted_in_app_sends_only_the_agent_and_the_content_type() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
 
-        let outcome = link_disconnect_blocking(&state).unwrap();
+        assert!(gate.carry_over(&core, Some("1")).unwrap());
+        open_app(&core, &gate, &http);
 
-        assert_eq!(
-            outcome,
-            LinkDisconnected {
-                server_unreachable: true
-            }
-        );
-        assert!(!is_linked(&state));
-        assert_eq!(requests.try_iter().count(), 0);
+        let sent = http.sent_to(UMAMI);
+        assert_eq!(sent.len(), 1);
+        let mut names: Vec<String> = sent[0]
+            .headers
+            .iter()
+            .map(|h| h.name.to_ascii_lowercase())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["content-type", "user-agent"]);
     }
 
     #[test]
-    fn a_link_without_its_transport_keys_must_be_relinked() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = linked_state(dir.path(), "https://shesh.example.com");
-
-        assert_eq!(
-            sealed_transport(&state).err().as_deref(),
-            Some("reauth_required")
-        );
-        assert!(needs_reauth(&state));
-
-        let keys = crate::transport::generate_keypair();
+    fn turning_analytics_back_on_survives_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
         {
-            let mut g = state.vault.lock().unwrap();
-            g.as_mut()
-                .unwrap()
-                .set_transport_device_keys(keys.private_key, keys.public_key);
+            let (core, gate) = start(tmp.path());
+            assert!(!gate.carry_over(&core, Some("0")).unwrap());
+            assert!(gate.set_enabled(&core, true).unwrap());
         }
-        *state.needs_reauth.lock().unwrap() = false;
-        assert_eq!(
-            sealed_transport(&state).err().as_deref(),
-            Some("reauth_required")
-        );
-        assert!(needs_reauth(&state));
+
+        let (core, gate) = start(tmp.path());
+        assert!(gate.carry_over(&core, Some("0")).unwrap());
     }
 
     #[test]
-    fn a_link_with_both_keys_uses_the_sealed_transport() {
-        let dir = tempfile::tempdir().unwrap();
-        let (state, _requests) = sealed_linked_state(dir.path(), None);
+    fn an_interrupted_first_start_still_applies_the_opt_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        {
+            let (core, gate) = start(tmp.path());
+            let http = RecordingHttp::new();
+            let _ = gate.fetch_config(&core, &http);
+            let _ = gate.track(&core, "app_opened".into(), HashMap::new(), "main".into());
+        }
 
-        let tp = sealed_transport(&state).unwrap();
-
-        assert_eq!(tp.device_id, INSTALL_ID);
-        assert!(!needs_reauth(&state));
+        let (core, gate) = start(tmp.path());
+        let http = RecordingHttp::new();
+        assert!(!gate.carry_over(&core, Some("0")).unwrap());
+        open_app(&core, &gate, &http);
+        assert!(http.sent_to(UMAMI).is_empty());
     }
 }
 
 #[cfg(test)]
-mod otpauth_link_fields_tests {
+mod ui_boundary_tests {
+    use shesh_core::dto::DisconnectCodeDto;
+
     use super::*;
 
-    fn secret() -> String {
-        data_encoding::BASE32_NOPAD.encode(Uuid::new_v4().as_bytes())
-    }
-
     #[test]
-    fn a_link_without_a_name_leaves_the_name_empty() {
-        let secret = secret();
-        let fields = otpauth_link_fields(format!("otpauth://totp/?secret={secret}"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(fields.label, "");
-        assert_eq!(fields.secret_base32, secret);
-        assert_eq!(
-            (fields.algorithm.as_str(), fields.digits, fields.period),
-            ("SHA1", 6, 30)
-        );
-    }
-
-    #[test]
-    fn an_email_name_without_an_issuer_is_split_as_on_import() {
-        let fields =
-            otpauth_link_fields(format!("otpauth://totp/me@example.com?secret={}", secret()))
-                .unwrap()
-                .unwrap();
-        assert_eq!(
-            (fields.label.as_str(), fields.account.as_str()),
-            ("me", "me@example.com")
-        );
-    }
-
-    #[test]
-    fn supported_parameters_are_kept_in_any_case() {
-        let fields = otpauth_link_fields(format!(
-            "otpauth://totp/Acme:me?secret={}&ALGORITHM=sha512&Digits=8&pErIoD=45",
-            secret()
-        ))
-        .unwrap()
+    fn the_vault_status_keeps_the_portable_flag_beside_the_core_fields() {
+        let json = serde_json::to_value(VaultStatusDto {
+            status: StatusDto {
+                exists: true,
+                unlocked: false,
+                data_dir: "D".to_string(),
+            },
+            portable: true,
+        })
         .unwrap();
         assert_eq!(
-            (fields.algorithm.as_str(), fields.digits, fields.period),
-            ("SHA512", 8, 45)
+            json,
+            serde_json::json!({"exists": true, "unlocked": false, "data_dir": "D", "portable": true})
         );
     }
 
     #[test]
-    fn an_unsupported_parameter_is_refused_rather_than_replaced() {
-        for (query, code) in [
-            ("algorithm=MD5", "invalid_totp_algorithm"),
-            ("digits=9", "invalid_totp_digits"),
-            ("digits=six", "invalid_totp_digits"),
-            ("period=0", "invalid_totp_period"),
-            ("period=121", "invalid_totp_period"),
-            ("period=-30", "invalid_totp_period"),
-        ] {
-            let link = format!("otpauth://totp/Acme:me?secret={}&{query}", secret());
-            assert_eq!(otpauth_link_fields(link).unwrap_err(), code, "{query}");
-        }
+    fn an_account_answer_reaches_the_page_as_json() {
+        assert_eq!(
+            json_answer(Ok("{\"email\":\"a@example.com\"}".to_string())).unwrap(),
+            serde_json::json!({"email": "a@example.com"})
+        );
+        assert_eq!(
+            json_answer(Err(CoreError::new("network_error")))
+                .unwrap_err()
+                .code(),
+            "network_error"
+        );
+        assert_eq!(
+            json_answer(Ok("not json".to_string())).unwrap_err().code(),
+            "request_failed"
+        );
     }
 
     #[test]
-    fn text_that_is_not_a_link_is_not_read() {
-        assert_eq!(otpauth_link_fields(secret()).unwrap(), None);
-    }
-}
-
-#[cfg(test)]
-mod relink_classification_tests {
-    use super::*;
-
-    const KEY_REQUIRED: &str = r#"{"detail":"desktop_transport_key_required"}"#;
-
-    #[test]
-    fn a_transport_key_required_answer_asks_for_a_relink_on_every_request() {
-        assert!(matches!(
-            api_answer(409, KEY_REQUIRED),
-            Err(ApiErr::RelinkRequired)
-        ));
-        assert!(matches!(
-            classify_plain(409, KEY_REQUIRED),
-            HttpErr::TransportKeyRequired
-        ));
-    }
-
-    #[test]
-    fn other_answers_keep_their_own_error() {
-        assert!(matches!(
-            api_answer(409, r#"{"detail":"folder_name_taken"}"#),
-            Err(ApiErr::Detail(code)) if code == "folder_name_taken"
-        ));
-        assert!(matches!(
-            api_answer(400, KEY_REQUIRED),
-            Err(ApiErr::Detail(_))
-        ));
+    fn a_disconnect_preview_comes_back_from_the_page_unchanged() {
+        let preview = DisconnectPreviewDto {
+            pending_changes: 1,
+            deleted: vec![DisconnectCodeDto {
+                id: "6f1c2d1e-0000-4000-8000-000000000001".to_string(),
+                label: "Mail".to_string(),
+                account: Some("a@example.com".to_string()),
+                is_shared: true,
+            }],
+            kept: Vec::new(),
+            deleted_count: 1,
+            kept_count: 0,
+            server_url: Some("https://shesh.example.com".to_string()),
+            transport_public_key: Some("key".to_string()),
+            local_changes: 7,
+        };
+        let through_page: DisconnectPreviewDto =
+            serde_json::from_value(serde_json::to_value(&preview).unwrap()).unwrap();
+        assert_eq!(through_page, preview);
     }
 }
