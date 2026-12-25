@@ -1048,10 +1048,15 @@ async function readPaintedColours(page, selector) {
         counts.set(colour, (counts.get(colour) || 0) + 1);
         paintedPixels += 1;
       }
-      return [...counts]
-        .filter(([, count]) => count >= paintedPixels * leastShare)
-        .sort((one, other) => other[1] - one[1])
-        .map(([colour]) => colour);
+      const colourAtShare = (across, down) =>
+        colourAt((Math.floor(bitmap.height * down) * bitmap.width + Math.floor(bitmap.width * across)) * 4);
+      return {
+        colours: [...counts]
+          .filter(([, count]) => count >= paintedPixels * leastShare)
+          .sort((one, other) => other[1] - one[1])
+          .map(([colour]) => colour),
+        quarters: [colourAtShare(0.32, 0.32), colourAtShare(0.68, 0.32), colourAtShare(0.32, 0.68), colourAtShare(0.68, 0.68)],
+      };
     },
     picture,
     LEAST_SHARE_OF_A_PAINTED_COLOUR
@@ -1078,7 +1083,8 @@ async function readLogo(page, selector) {
       padding: style.padding,
     };
   });
-  return { ...drawn, painted: await readPaintedColours(page, selector) };
+  const { colours, quarters } = await readPaintedColours(page, selector);
+  return { ...drawn, painted: colours, quarters };
 }
 
 function rgbOfTableColour(paint) {
@@ -1104,6 +1110,13 @@ function checkLogo({ label, theme }, where, { id, stem, textColourOn, ownColours
       `${label}: ${what} is the drawing in the brand's own four colours`,
       drawn
     );
+    if (ownColours === MICROSOFT_COLOURS) {
+      check(
+        MICROSOFT_COLOURS.every((colour, quarter) => drawn.quarters[quarter] === colour),
+        `${label}: ${what} has each Microsoft colour in its own quarter`,
+        drawn
+      );
+    }
     return;
   }
   const expected = textColourOn === theme ? TOKENS[theme].ink : rgbOfTableColour(tableColours[stem]);

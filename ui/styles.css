@@ -1542,7 +1542,6 @@ button.row:disabled:hover { background: none; }
   display: grid;
   place-items: center;
   aspect-ratio: 1;
-  padding: 0;
   border-radius: 11px;
   transition: box-shadow 0.15s;
 }
