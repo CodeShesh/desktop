@@ -53,6 +53,7 @@
 - בלי חשבון, ההגדרות נפתחות באזהרה שהקודים שמורים רק במחשב הזה ואין להם גיבוי, עם כפתור לסנכרון עם חשבון.
 - המפתח שמקבלים מהשירות נקרא עכשיו "מפתח הגדרה", והקוד שמקישים בשיחה נקרא "קוד אישי לשיחה".
 - קוד בלי לוגו מציג שתי אותיות מהשם במקום אות אחת, גם בחלון החיפוש המהיר.
+- האותיות של קוד בלי לוגו מדלגות על סימנים ואימוג'י בשם: "Acme - Work" מציג AW ולא A-.
 - בדף הטלפונים, הכפתור שמוסיף קוד לטלפון נקרא עכשיו "שיוך קוד".
 - בדף הטלפונים, הפעלה של "כל הקודים" כבר לא מוחקת את הרשימה: כיבוי המתג לפני השמירה מחזיר את הקודים שהיו.
 - שינוי שנעשה בדף הטלפונים בזמן שהשמירה בדרך כבר לא מוצג כאילו נשמר.
@@ -79,6 +80,7 @@
 - Without an account, Settings opens with a warning that your codes are stored only on this computer and have no backup, with a button to sync with an account.
 - The key you get from a service is now called "setup key", and the code you enter in a call is called "personal call code".
 - A code without a logo shows two letters of its name instead of one, in the quick search window too.
+- The letters of a code without a logo skip signs and emoji in the name: "Acme - Work" shows AW, not A-.
 - On the phones page, the button that adds a code to a phone is now called "Assign code".
 - On the phones page, turning "All codes" on no longer loses the list: turning the switch off again before saving brings the codes back.
 - A change made on the phones page while a save is on its way is no longer shown as saved.

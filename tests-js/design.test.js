@@ -101,12 +101,13 @@ function codesNow(secondsRemaining) {
   }));
 }
 
+const FLAG = "\u{1F1EE}\u{1F1F1}";
 const TILES = [
   { id: "three-words", label: "Blue Harbor Bank", letters: "BH" },
   { id: "two-words", label: "Northwind Mail", letters: "NM" },
   { id: "wide-letters", label: "Willow Market", letters: "WM" },
-  { id: "letter-and-emoji", label: "Willow \u{1F680}Rocket", letters: "W\u{1F680}" },
-  { id: "two-emoji", label: "\u{1F680}Rocket \u{1F33B}Garden", letters: "\u{1F680}\u{1F33B}" },
+  { id: "signs-between-words", label: "(Acme) - Work", letters: "AW" },
+  { id: "flag-before-digit", label: `${FLAG} 1 בנק`, letters: "1ב" },
   { id: "hebrew-and-latin", label: "מאגר Cloud", letters: "מC" },
 ];
 const CODES_WITHOUT_A_LOGO = {
@@ -116,9 +117,9 @@ const CODES_WITHOUT_A_LOGO = {
   },
   codes_now: codesNow(21).map((code, i) => ({ ...code, id: TILES[i].id })),
 };
-const LIST_TILE = { title: "a codes list tile", fontSize: "14px", holdsTwoEmoji: true };
-const PREVIEW_TILE = { title: "the edit form preview", fontSize: "16px", holdsTwoEmoji: true };
-const QUICK_SEARCH_TILE = { title: "a quick search tile", fontSize: "14px", holdsTwoEmoji: false };
+const LIST_TILE = { title: "a codes list tile", fontSize: "14px" };
+const PREVIEW_TILE = { title: "the edit form preview", fontSize: "16px" };
+const QUICK_SEARCH_TILE = { title: "a quick search tile", fontSize: "14px" };
 const MOST_OFF_CENTRE = 1;
 
 const FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
@@ -133,12 +134,22 @@ const TILE_NAMES = [
   { title: "a Hebrew name of two words", name: "בנק הנמל", letters: "בה" },
   { title: "a Hebrew name of one word", name: "מאגר", letters: "מא" },
   { title: "a lower case name", name: "atlas cloud", letters: "AC" },
-  { title: "a name that starts with an emoji", name: "\u{1F680} Harbor", letters: "\u{1F680}H" },
-  { title: "a joined family emoji as a word", name: `${FAMILY} Harbor`, letters: `${FAMILY}H` },
   { title: "a letter with a combining mark", name: "e\u0301toile", letters: "E\u0301T" },
   { title: "a known brand without a bundled icon", name: "Microsoft 365", letters: "M3" },
   { title: "a chosen logo that is not bundled", logo: "invented-harbor", name: "Blue Harbor", letters: "BH" },
   { title: "a right-to-left mark before each word", name: "\u200FBlue \u200FHarbor", letters: "BH" },
+  { title: "a word without a letter or digit is skipped", name: "Acme - Work", letters: "AW" },
+  { title: "a sign before the letter of a word is skipped", name: "(Acme) Work", letters: "AW" },
+  { title: "signs before Hebrew letters are skipped", name: "מפעל - (הים)", letters: "מה" },
+  { title: "a digit counts as a letter", name: "#1 Bank", letters: "1B" },
+  { title: "one word in brackets gives its first two letters", name: "(Acme)", letters: "AC" },
+  { title: "one word with a sign inside gives its first two letters or digits", name: "A-1", letters: "A1" },
+  { title: "one word beside a separator gives its first two letters", name: "- Acme", letters: "AC" },
+  { title: "a name of signs only gives a question mark", name: "*** -:", letters: "?" },
+  { title: "a name of emoji only gives a question mark", name: "\u{1F680} \u{1F512}", letters: "?" },
+  { title: "an emoji before the name is skipped", name: "\u{1F680} Acme Work", letters: "AW" },
+  { title: "a joined emoji is skipped as a whole", name: `${FAMILY} Club`, letters: "CL" },
+  { title: "a letter outside the basic plane is not cut in half", name: "\u{10400}ship", letters: "\u{10400}S" },
 ];
 const TILE_BRANDS = [
   { title: "a chosen bundled logo", logo: "github", name: "Atlas Cloud", icon: "assets/brands/github.svg" },
@@ -902,7 +913,7 @@ function lettersOnOneCentredLine({ tile, span, drawn }) {
   );
 }
 
-function checkTiles({ label }, { title, fontSize, holdsTwoEmoji }, tiles) {
+function checkTiles({ label }, { title, fontSize }, tiles) {
   check(
     TILES.every(({ id, letters }) => tiles[id].letters === letters),
     `${label}: ${title} without a logo shows two letters of the name`,
@@ -915,29 +926,21 @@ function checkTiles({ label }, { title, fontSize, holdsTwoEmoji }, tiles) {
   );
   check(lettersInsideTile(tiles["wide-letters"]), `${label}: the letters WM stay inside ${title}`, tiles["wide-letters"]);
   check(
-    lettersInsideTile(tiles["letter-and-emoji"]),
-    `${label}: a capital with an emoji stays inside ${title}`,
-    tiles["letter-and-emoji"]
-  );
-  if (holdsTwoEmoji) {
-    check(lettersInsideTile(tiles["two-emoji"]), `${label}: two emoji stay inside ${title}`, tiles["two-emoji"]);
-  }
-  check(
-    lettersOnOneCentredLine(tiles["two-emoji"]),
-    `${label}: two emoji are on one line in the middle of ${title}`,
-    tiles["two-emoji"]
-  );
-  const [latin, emoji] = tiles["letter-and-emoji"].drawn;
-  check(
-    !!emoji && latin.right <= emoji.left + HALF_A_PIXEL,
-    `${label}: in ${title} a Latin letter is drawn to the left of the emoji that follows it`,
-    { latin, emoji }
+    lettersOnOneCentredLine(tiles["wide-letters"]),
+    `${label}: the letters WM are on one line in the middle of ${title}`,
+    tiles["wide-letters"]
   );
   const [hebrewLetter, latinLetter] = tiles["hebrew-and-latin"].drawn;
   check(
     !!latinLetter && hebrewLetter.left >= latinLetter.right - HALF_A_PIXEL,
     `${label}: in ${title} a Hebrew letter is drawn to the right of the Latin letter that follows it`,
     { hebrewLetter, latinLetter }
+  );
+  const [digit, letterAfterDigit] = tiles["flag-before-digit"].drawn;
+  check(
+    !!letterAfterDigit && digit.left >= letterAfterDigit.right - HALF_A_PIXEL,
+    `${label}: in ${title} the direction comes from the letters shown, not from the flag before them`,
+    { digit, letterAfterDigit }
   );
 }
 
@@ -987,7 +990,7 @@ async function checkTileNames(browser, port) {
     await openScreen(page, port, SCREENS.find((screen) => screen.name === "codes"), COMBOS[0]);
     for (const { title, logo = "generic", name, letters } of TILE_NAMES) {
       const drawn = await drawTile(page, logo, name);
-      check(drawn.letters === letters && !drawn.icon && !drawn.bundled, `tile letters: ${title} gives "${letters}"`, drawn);
+      check(drawn.letters === letters && !drawn.icon && !drawn.bundled, `tile letters: ${title} shows "${letters}"`, drawn);
     }
     for (const { title, logo, name, icon } of TILE_BRANDS) {
       const drawn = await drawTile(page, logo, name);
