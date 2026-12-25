@@ -1179,6 +1179,7 @@ async function verifyPreviewLogos(page, context) {
   const tableColours = await readTableColours(page);
   for (const logo of LOGOS) {
     await page.evaluate((code) => openEdit(code), logo.id);
+    await waitUntilStill(page);
     await waitUntilLogoFilesShown(page);
     checkLogo(context, "the edit form preview", logo, await readLogo(page, "#logo-preview"), tableColours);
   }
