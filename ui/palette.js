@@ -152,8 +152,7 @@ function renderResults() {
     row.className = "pal-row" + (i === selected ? " active" : "");
     row.dataset.id = c.id;
     row.dataset.index = String(i);
-    const logoClass = window.Brands.hasBrandLogo(c.logo, c.label) ? "pal-logo has-brand" : "pal-logo";
-    const acct = c.account ? '<div class="pal-account">' + escapeHtml(c.account) + "</div>" : "";
+    const acct = c.account ? '<div class="pal-account" dir="auto">' + escapeHtml(c.account) + "</div>" : "";
     const orgGlyph = c.is_shared ? ORG_GLYPH : "";
     row.title =
       c.label +
@@ -165,12 +164,10 @@ function renderResults() {
             : t("codes.orgBadgeTooltip"))
         : "");
     row.innerHTML =
-      '<div class="' + logoClass + '">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
-      '<div class="pal-info"><div class="pal-label">' + orgGlyph + escapeHtml(c.label) + "</div>" + acct + "</div>" +
-      '<div class="pal-code"><span class="pal-digits" data-code>------</span>' +
-      '<span class="pal-secs" data-secs></span></div>' +
-      '<div class="pal-progress-track" aria-hidden="true">' +
-      '<div class="pal-progress" data-bar></div></div>';
+      '<div class="code-logo">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
+      '<div class="pal-info"><div class="pal-label" dir="auto">' + orgGlyph + escapeHtml(c.label) + "</div>" + acct + "</div>" +
+      '<span class="pal-digits" data-code>------</span>' +
+      '<div class="code-ring" data-ring><span data-secs></span></div>';
     row.addEventListener("click", () => {
       selected = i;
       renderSelection();
@@ -191,8 +188,7 @@ function updateRowCodes() {
   document.querySelectorAll(".pal-row").forEach((row) => {
     const info = codeMap[row.dataset.id];
     const digits = row.querySelector("[data-code]");
-    const secs = row.querySelector("[data-secs]");
-    const bar = row.querySelector("[data-bar]");
+    const ring = row.querySelector("[data-ring]");
     if (!info || !digits) return;
     const grouped = groupCode(info.code);
     if (digits.textContent !== grouped) digits.textContent = grouped;
@@ -201,17 +197,13 @@ function updateRowCodes() {
     const period = Number(info.period) > 0 ? Number(info.period) : 30;
     const state = otpUrgency(left);
     digits.classList.toggle("expiring", state === "urgent");
-    if (secs) {
-      secs.textContent = t("codes.secondsShort", { s: String(left) });
-      secs.classList.toggle("warning", state === "warning");
-      secs.classList.toggle("urgent", state === "urgent");
-      secs.setAttribute("title", t("palette.secondsLeft", { seconds: left }));
-    }
-    if (bar) {
+    if (ring) {
       const frac = Math.max(0, Math.min(1, left / period));
-      bar.style.width = (frac * 100).toFixed(2) + "%";
-      bar.classList.toggle("warning", state === "warning");
-      bar.classList.toggle("urgent", state === "urgent");
+      ring.style.setProperty("--p", (frac * 100).toFixed(2));
+      ring.classList.toggle("warning", state === "warning");
+      ring.classList.toggle("urgent", state === "urgent");
+      ring.setAttribute("title", t("palette.secondsLeft", { seconds: left }));
+      ring.querySelector("[data-secs]").textContent = String(left);
     }
   });
 }

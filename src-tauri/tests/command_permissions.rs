@@ -103,6 +103,14 @@ fn every_command_the_palette_invokes_is_granted_to_it() {
 }
 
 #[test]
+fn the_palette_cannot_report_the_main_window_ready() {
+    assert!(
+        !allowed_for("palette-window.toml").contains("main_window_ready"),
+        "the palette could show the main window before its page is ready"
+    );
+}
+
+#[test]
 fn every_granted_command_is_registered() {
     let registered = registered();
     for file in ["main-window.toml", "palette-window.toml"] {

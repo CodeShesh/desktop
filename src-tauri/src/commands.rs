@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,6 +15,7 @@ use shesh_core::{Core, CoreError, Http, HttpHeader, HttpRequest, Reauth};
 use tauri::State;
 
 use crate::http::ReqwestHttp;
+use crate::main_window::{Gate, Show};
 
 pub const BACKGROUND_TICK_SECONDS: u64 = 30;
 
@@ -38,6 +40,8 @@ pub struct AppState {
     pub close_to_tray: Mutex<bool>,
     pub autotype_target: Mutex<isize>,
     pub analytics: AnalyticsGate,
+    pub main_window_gate: Mutex<Gate>,
+    pub titlebar_rtl: AtomicBool,
 }
 
 fn now_unix() -> u64 {
@@ -1530,11 +1534,7 @@ pub mod titlebar {
     }
 }
 
-#[tauri::command]
-pub fn set_titlebar_rtl(app: AppHandle, rtl: bool) -> Result<bool, String> {
-    let Some(window) = app.get_webview_window("main") else {
-        return Ok(false);
-    };
+fn apply_titlebar_direction(window: &tauri::WebviewWindow, rtl: bool) -> Result<bool, String> {
     #[cfg(windows)]
     {
         let hwnd = window
@@ -1550,12 +1550,65 @@ pub fn set_titlebar_rtl(app: AppHandle, rtl: bool) -> Result<bool, String> {
     }
 }
 
-pub fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+#[tauri::command]
+pub fn set_titlebar_rtl(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rtl: bool,
+) -> Result<bool, String> {
+    state.titlebar_rtl.store(rtl, Ordering::Relaxed);
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(false);
+    };
+    apply_titlebar_direction(&window, rtl)
+}
+
+fn show_main_window(app: &AppHandle, show: Show) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let state = app.state::<AppState>();
+    let _ = apply_titlebar_direction(&window, state.titlebar_rtl.load(Ordering::Relaxed));
+    if show == Show::Focused {
+        let _ = window.set_focus();
     }
+}
+
+pub fn show_main(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let show = handle
+            .state::<AppState>()
+            .main_window_gate
+            .lock()
+            .ok()
+            .and_then(|mut gate| gate.request());
+        if let Some(show) = show {
+            show_main_window(&handle, show);
+        }
+    });
+}
+
+pub fn open_main_window_gate(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let show = handle
+            .state::<AppState>()
+            .main_window_gate
+            .lock()
+            .ok()
+            .and_then(|mut gate| gate.open());
+        if let Some(show) = show {
+            show_main_window(&handle, show);
+        }
+    });
+}
+
+#[tauri::command(async)]
+pub fn main_window_ready(app: AppHandle) {
+    open_main_window_gate(&app);
 }
 
 pub fn toggle_palette(app: &AppHandle) {

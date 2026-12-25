@@ -492,9 +492,17 @@ function resolveBrand(logo, label) {
   return getAutoLogo(label);
 }
 
-function firstInitial(label) {
-  const s = String(label || "?").trim();
-  return s ? s[0].toUpperCase() : "?";
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function tileLetters(label) {
+  const words = String(label || "")
+    .replace(/\p{Bidi_Control}/gu, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => Array.from(GRAPHEMES.segment(word), (part) => part.segment));
+  if (words.length === 0) return "?";
+  const letters = words.length === 1 ? words[0].slice(0, 2) : [words[0][0], words[1][0]];
+  return letters.join("").toUpperCase();
 }
 
 function escapeAttrLocal(s) {
@@ -508,7 +516,7 @@ function brandLogoInner(logo, label) {
   if (slug !== "generic" && BUNDLED.has(slug)) {
     return '<img class="brand-img brand-mono" src="assets/brands/' + slug + '.svg" alt="" draggable="false" />';
   }
-  return '<span class="brand-initial">' + escapeAttrLocal(firstInitial(label)) + "</span>";
+  return '<span class="brand-initial" dir="auto">' + escapeAttrLocal(tileLetters(label)) + "</span>";
 }
 
 function hasBrandLogo(logo, label) {

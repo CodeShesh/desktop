@@ -2,6 +2,7 @@ pub mod autostart;
 #[cfg(feature = "tauri-app")]
 pub mod http;
 pub mod install;
+pub mod main_window;
 pub mod paths;
 pub mod selfupdate;
 pub mod tray_promotion;
@@ -24,6 +25,24 @@ pub fn is_local_app_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool 
         "about" => url.path() == "blank",
         _ => false,
     }
+}
+
+#[cfg(feature = "tauri-app")]
+fn tracked_window_state() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    StateFlags::all().difference(StateFlags::VISIBLE)
+}
+
+#[cfg(feature = "tauri-app")]
+fn restore_size_and_place_never_maximized(window: &tauri::WebviewWindow) {
+    use tauri_plugin_window_state::{StateFlags, WindowExt};
+    let _ = window.restore_state(StateFlags::SIZE | StateFlags::POSITION);
+}
+
+#[cfg(feature = "tauri-app")]
+fn keep_restored_place_through_the_next_maximize(app: &tauri::AppHandle) {
+    use tauri_plugin_window_state::AppHandleExt;
+    let _ = app.save_window_state(tracked_window_state());
 }
 
 #[cfg(feature = "tauri-app")]
@@ -114,6 +133,8 @@ pub fn run() {
         close_to_tray: Mutex::new(true),
         autotype_target: Mutex::new(0),
         analytics,
+        main_window_gate: Mutex::new(main_window::Gate::for_start(background)),
+        titlebar_rtl: std::sync::atomic::AtomicBool::new(false),
     };
 
     const DEFAULT_HOTKEY: &str = "Ctrl+Shift+6";
@@ -125,24 +146,15 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            use tauri::Manager;
-            if autostart::wants_background(argv.iter().skip(1)) {
-                return;
-            }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+            if !autostart::wants_background(argv.iter().skip(1)) {
+                commands::show_main(app);
             }
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&["palette"])
-                // Restoring VISIBLE would show the window that a background launch built hidden.
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
-                )
+                .skip_initial_state("main")
+                .with_state_flags(tracked_window_state())
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -161,18 +173,19 @@ pub fn run() {
                 if let Some(dir) = shared_webview_dir.clone() {
                     builder = builder.data_directory(dir);
                 }
-                if background && cfg.label == "main" {
-                    builder = builder.visible(false);
-                }
                 let dev_url = dev_url.clone();
                 builder = builder.on_navigation(move |url| is_local_app_url(url, dev_url.as_ref()));
-                builder.build()?;
+                let window = builder.build()?;
+                if cfg.label == "main" {
+                    restore_size_and_place_never_maximized(&window);
+                    keep_restored_place_through_the_next_maximize(app.handle());
+                }
             }
 
             // Without this fallback the tray has no Quit item until the webview boots.
             let default_menu = match (
                 MenuItemBuilder::with_id("tray_open", "Open").build(app),
-                MenuItemBuilder::with_id("tray_quit", "Quit").build(app),
+                MenuItemBuilder::with_id("tray_quit", "Exit").build(app),
             ) {
                 (Ok(open_i), Ok(quit_i)) => MenuBuilder::new(app)
                     .item(&open_i)
@@ -184,6 +197,14 @@ pub fn run() {
             };
 
             commands::remember_main_thread();
+
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(main_window::READY_DEADLINE);
+                    commands::open_main_window_gate(&handle);
+                });
+            }
 
             let mut builder = TrayIconBuilder::with_id(commands::TRAY_ID)
                 .show_menu_on_left_click(false)
@@ -342,6 +363,7 @@ pub fn run() {
             commands::forced_update_skip,
             commands::tray_update,
             commands::set_titlebar_rtl,
+            commands::main_window_ready,
             commands::set_hotkey,
             commands::set_close_to_tray,
             commands::autostart_status,

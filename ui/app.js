@@ -28,18 +28,53 @@ function resolveLang() {
   return localStorage.getItem("cs_lang") || DEFAULT_LANG;
 }
 
+let windowTitleSet = null;
+let windowThemeSet = null;
+let titlebarDirectionSet = null;
+
 function setWindowTitle() {
   try {
     const w = window.__TAURI__ && window.__TAURI__.window;
-    if (w && w.getCurrentWindow) w.getCurrentWindow().setTitle(t("app.name"));
+    if (w && w.getCurrentWindow) windowTitleSet = w.getCurrentWindow().setTitle(t("app.name"));
+  } catch (e) {
+  }
+}
+
+function setWindowTheme() {
+  try {
+    const w = window.__TAURI__ && window.__TAURI__.window;
+    const theme = themeSetting === "dark" ? "dark" : themeSetting === "system" ? null : "light";
+    if (w && w.getCurrentWindow) windowThemeSet = w.getCurrentWindow().setTheme(theme).catch(() => {});
   } catch (e) {
   }
 }
 
 function setTitlebarDirection() {
-  invoke("set_titlebar_rtl", { rtl: LANG === "he" })
+  titlebarDirectionSet = invoke("set_titlebar_rtl", { rtl: LANG === "he" })
     .then((applied) => { window.__csTitlebarRtl = { applied: !!applied, rtl: LANG === "he" }; })
     .catch(() => {});
+}
+
+function firstContentPainted() {
+  return new Promise((resolve) => {
+    new PerformanceObserver((entries, observer) => {
+      if (entries.getEntriesByName("first-contentful-paint").length === 0) return;
+      observer.disconnect();
+      resolve();
+    }).observe({ type: "paint", buffered: true });
+  });
+}
+
+async function reportMainWindowReady() {
+  const firstScreen = document.querySelector(".screen.active");
+  if (firstScreen) firstScreen.getAnimations().forEach((fade) => fade.finish());
+  const painted = new Promise((resolve) => {
+    if (!firstScreen) return resolve();
+    setTimeout(resolve, 300);
+    firstContentPainted().then(resolve);
+  });
+  await Promise.allSettled([windowTitleSet, windowThemeSet, titlebarDirectionSet, painted]);
+  invoke("main_window_ready").catch(() => {});
 }
 
 function applyLanguage() {
@@ -56,7 +91,7 @@ function applyLanguage() {
   renderPills();
   renderCodes();
   renderSyncChip();
-  renderSettingsFooter();
+  renderSettingsTexts();
   applyOrgPolicy();
   renderExportFormat();
   updateStrength();
@@ -129,6 +164,7 @@ function setThemeSetting(setting) {
   themeSetting = setting;
   localStorage.setItem("cs_theme", setting);
   applyTheme();
+  setWindowTheme();
 }
 
 prefersDark.addEventListener("change", () => {
@@ -148,7 +184,6 @@ let editingOpened = null;
 let editingShared = false;
 let editFormSession = 0;
 let selectedFolderIds = [];
-let editMode = false;
 let selectMode = false;
 let selectedIds = [];
 let bulkPhones = [];
@@ -222,21 +257,22 @@ function shouldCheckUpdatesNow(o) {
 
 const SCREENS = ["firstrun", "connect", "create", "unlock", "main", "edit", "settings", "phones", "account"];
 
-const TAB_SCREENS = { main: "codes", phones: "phones", account: "account" };
+const TAB_SCREENS = { main: "codes", account: "account", settings: "settings", phones: "settings" };
+const ACCOUNT_ONLY_SCREENS = ["account", "phones"];
 
 function showScreen(name) {
-  if (name !== "main" && selectMode) {
+  const leavesSelection = name !== "main" && selectMode;
+  if (currentScreen === "settings" && name !== "settings") resetChangePwForm();
+  if (leavesSelection) {
     selectMode = false;
     selectedIds = [];
-    $("screen-main").classList.remove("select-mode");
-    $("btn-select-toggle").classList.remove("active");
-    $("bulk-bar").classList.add("hidden");
   }
   currentScreen = name;
   window.currentScreen = name;
   SCREENS.forEach((s) => {
     document.getElementById("screen-" + s).classList.toggle("active", s === name);
   });
+  if (leavesSelection) renderCodes();
   if (name === "main") startPolling();
   else stopPolling();
   renderBottomNav(name);
@@ -245,13 +281,17 @@ function showScreen(name) {
 function renderBottomNav(name) {
   const nav = $("bottom-nav");
   if (!nav) return;
-  const tab = TAB_SCREENS[name];
-  const show = linkState.linked && !!tab;
+  const tab = name === "settings" && settingsPage === "password" ? null : TAB_SCREENS[name];
+  const show = !!tab && !selectMode;
   nav.classList.toggle("hidden", !show);
   document.body.classList.toggle("has-bottom-nav", show);
+  document.body.classList.toggle("is-selecting", selectMode);
   if (!show) return;
   nav.querySelectorAll(".nav-item").forEach((item) => {
-    item.classList.toggle("active", item.getAttribute("data-tab") === tab);
+    const current = item.getAttribute("data-tab") === tab;
+    item.classList.toggle("active", current);
+    if (current) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
   });
 }
 
@@ -510,7 +550,6 @@ async function lockNow() {
   } catch (e) {
   }
   stopPolling();
-  editMode = false;
   bulkPhones = [];
   showScreen("unlock");
   $("unlock-pw").value = "";
@@ -580,6 +619,7 @@ async function pollCodes() {
     codeMap = {};
     for (const c of list) codeMap[c.id] = c;
     updateCodeCards();
+    renderBulkBar();
   } catch (e) {
     if (String(e) !== "app_update_required") return;
     codeMap = {};
@@ -871,14 +911,6 @@ function groupCode(code) {
   return c;
 }
 
-function countdownStrip() {
-  return (
-    '<div class="code-card-progress-track" aria-hidden="true">' +
-    '<div class="code-card-progress" data-bar></div>' +
-    "</div>"
-  );
-}
-
 const ORG_GLYPH =
   '<svg viewBox="0 0 24 24" class="ic" aria-hidden="true">' +
   '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/>' +
@@ -895,13 +927,13 @@ function orgCodeTooltip(c) {
 function orgBadgeHtml(c) {
   if (!c.is_shared) return "";
   return (
-    '<div class="code-org" title="' +
+    '<span class="code-org" title="' +
     escapeAttr(orgCodeTooltip(c)) +
     '">' +
     ORG_GLYPH +
-    "<span>" +
+    '<span dir="auto">' +
     escapeHtml(c.shared_by || t("codes.orgBadge")) +
-    "</span></div>"
+    "</span></span>"
   );
 }
 
@@ -919,13 +951,13 @@ function rejectedReasons(c) {
 function rejectedBadgeHtml(c) {
   if (!c.rejected || c.rejected.length === 0) return "";
   return (
-    '<div class="code-rejected" title="' +
+    '<span class="code-rejected" title="' +
     escapeAttr(rejectedReasons(c).join("\n")) +
     '">' +
     REJECTED_GLYPH +
     "<span>" +
     escapeHtml(t("credential.rejectedBadge")) +
-    "</span></div>"
+    "</span></span>"
   );
 }
 
@@ -961,10 +993,7 @@ function renderCodes() {
   const creds = filteredCreds();
   const searching = $("search-input").value.trim().length > 0;
 
-  $("screen-main").classList.toggle("edit-mode", editMode);
-  $("btn-edit-toggle").classList.toggle("active", editMode);
   $("screen-main").classList.toggle("select-mode", selectMode);
-  $("btn-select-toggle").classList.toggle("active", selectMode);
   renderBulkBar();
   renderOrgCollectionHint();
 
@@ -993,6 +1022,7 @@ function renderCodes() {
   searchEmpty.classList.add("hidden");
   folderEmpty.classList.add("hidden");
 
+  const focusedCard = list.contains(document.activeElement) ? document.activeElement.closest(".code-card") : null;
   list.innerHTML = "";
   for (const c of creds) {
     const card = document.createElement("div");
@@ -1000,80 +1030,63 @@ function renderCodes() {
     card.dataset.id = c.id;
     card.dataset.period = String(c.period || 30);
     card.tabIndex = 0;
+    card.setAttribute("aria-describedby", "select-hint");
 
     const acct = c.account
-      ? '<div class="code-account">' + escapeHtml(c.account) + "</div>"
+      ? '<span class="code-account" dir="auto">' + escapeHtml(c.account) + "</span>"
       : "";
-
-    const logoClass = window.Brands.hasBrandLogo(c.logo, c.label) ? "code-logo has-brand" : "code-logo";
+    const sub = acct + orgBadgeHtml(c) + rejectedBadgeHtml(c);
 
     if (selectedIds.includes(c.id)) card.classList.add("selected");
     card.setAttribute("aria-selected", selectedIds.includes(c.id) ? "true" : "false");
 
     card.innerHTML =
-      '<div class="code-check"><svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></div>' +
-      '<div class="' + logoClass + '">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
-      '<div class="code-info"><div class="code-label">' +
+      '<span class="code-check"><svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></span>' +
+      '<div class="code-logo">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
+      '<div class="code-info"><div class="code-label" dir="auto">' +
       escapeHtml(c.label) +
-      "</div>" + acct + orgBadgeHtml(c) + rejectedBadgeHtml(c) + "</div>" +
+      "</div>" + (sub ? '<div class="code-sub">' + sub + "</div>" : "") + "</div>" +
       '<div class="code-value">' +
-      '<div class="code-value-row">' +
       '<span class="code-digits" data-code>------</span>' +
-      '<span class="code-secs" data-secs>--</span>' +
-      "</div>" +
       '<span class="code-next" data-next></span>' +
+      '<span class="code-copied">' + escapeHtml(t("codes.copied")) + "</span>" +
       "</div>" +
-      '<div class="code-actions">' +
-      '<button class="code-action-btn" data-act="edit" title="' +
-      escapeAttr(c.is_shared ? t("credential.sharedEditTitle") : t("common.edit")) + '">' +
-      '<svg viewBox="0 0 24 24" class="ic"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
-      (c.is_shared
-        ? ""
-        : '<button class="code-action-btn danger" data-act="delete" title="' + escapeAttr(t("common.delete")) + '">' +
-          '<svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>') +
-      "</div>" +
-      countdownStrip();
+      '<div class="code-ring" data-ring role="img"><span data-secs></span>' +
+      '<svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></div>';
 
-    card.addEventListener("click", (e) => {
-      if (longPressSwallowsClick()) return;
-      if (selectMode) {
-        toggleSelection(c.id);
-        return;
-      }
-      const actBtn = e.target.closest("[data-act]");
-      if (actBtn) {
-        e.stopPropagation();
-        const act = actBtn.getAttribute("data-act");
-        if (act === "edit") openEdit(c.id);
-        else if (act === "delete") confirmDeleteCredential(c);
-        return;
-      }
-      if (!editMode) copyCode(c.id);
+    card.addEventListener("click", () => {
+      if (selectMode) toggleSelection(c.id);
+      else copyCode(c.id);
     });
     card.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
-      if (selectMode) {
-        e.preventDefault();
-        toggleSelection(c.id);
-      } else if (!editMode) {
-        e.preventDefault();
-        copyCode(c.id);
-      }
+      e.preventDefault();
+      if (selectMode) toggleSelection(c.id);
+      else copyCode(c.id);
     });
-    card.addEventListener("pointerdown", () => armLongPress(c.id));
+    card.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button === 0) armLongPress(c.id);
+    });
     ["pointerup", "pointerleave", "pointercancel"].forEach((ev) =>
       card.addEventListener(ev, cancelLongPress)
     );
     card.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       cancelLongPress();
-      openCodeContextMenu(e, c);
+      if (selectMode) toggleSelection(c.id);
+      else enterSelectMode(c.id);
     });
 
     list.appendChild(card);
   }
+  const rebuiltCard = focusedCard && codeCard(focusedCard.dataset.id);
+  if (rebuiltCard) rebuiltCard.focus({ preventScroll: true });
   updateCodeCards();
   tickCountdowns();
+}
+
+function codeCard(id) {
+  return [...document.querySelectorAll("#codes-list .code-card")].find((card) => card.dataset.id === id) || null;
 }
 
 function updateCodeCards() {
@@ -1109,21 +1122,19 @@ function tickCountdowns() {
     const fracRemaining = 1 - elapsed / period;
     const secondsLeft = period - elapsed;
     const state = otpUrgency(secondsLeft);
-    const bar = card.querySelector("[data-bar]");
+    const ring = card.querySelector("[data-ring]");
     const num = card.querySelector("[data-secs]");
-    if (bar) {
-      bar.style.width = (fracRemaining * 100).toFixed(2) + "%";
-      bar.classList.toggle("warning", state === "warning");
-      bar.classList.toggle("urgent", state === "urgent");
+    if (ring) {
+      ring.style.setProperty("--p", (fracRemaining * 100).toFixed(2));
+      ring.classList.toggle("warning", state === "warning");
+      ring.classList.toggle("urgent", state === "urgent");
     }
-    if (num) {
+    if (ring && num) {
       const whole = String(Math.ceil(secondsLeft));
-      if (num.dataset.s !== whole) {
-        num.dataset.s = whole;
-        num.textContent = t("codes.secondsShort", { s: whole });
+      if (num.textContent !== whole) {
+        num.textContent = whole;
+        ring.setAttribute("aria-label", t("palette.secondsLeft", { seconds: whole }));
       }
-      num.classList.toggle("warning", state === "warning");
-      num.classList.toggle("urgent", state === "urgent");
     }
     const digits = card.querySelector("[data-code]");
     if (digits) {
@@ -1169,20 +1180,34 @@ async function clipboardWrite(text) {
   }
 }
 
+const COPIED_MARK_MS = 1600;
+let copiedMarkTimer = null;
+
+function markCopied(id) {
+  clearTimeout(copiedMarkTimer);
+  document.querySelectorAll(".code-card.copied").forEach((card) => card.classList.remove("copied"));
+  const card = codeCard(id);
+  if (!card) return;
+  card.classList.add("copied");
+  copiedMarkTimer = setTimeout(() => card.classList.remove("copied"), COPIED_MARK_MS);
+}
+
 async function copyCode(id) {
   const info = codeMap[id];
-  if (!info) return;
+  if (!info) return false;
   if (!(await clipboardWrite(info.code))) {
     toast(te("clipboard_error"));
-    return;
+    return false;
   }
   window.Analytics && window.Analytics.track("code_copied");
+  markCopied(id);
   if (clipboardClearEnabled) {
     toast(t("codes.copiedClear"));
     scheduleClipboardClear(info.code);
   } else {
     toast(t("codes.copied"));
   }
+  return true;
 }
 
 function escapeAttr(s) {
@@ -1208,6 +1233,7 @@ function fillFormFromLink(link) {
   $("f-algorithm").value = link.algorithm;
   $("f-digits").value = String(link.digits);
   $("f-period").value = String(link.period);
+  renderLogoPreview();
 }
 
 async function fillFormFromTypedLink(text) {
@@ -1242,10 +1268,7 @@ async function applyScannedPayloads(payloads, session) {
     $("f-secret").value = String(payloads[0]).trim();
   }
   hideError("edit-error");
-  if (selectedLogo === "generic") {
-    renderLogoPreview();
-    if (currentScreen === "edit") renderLogoGrid();
-  }
+  if (selectedLogo === "generic" && currentScreen === "edit") renderLogoGrid();
   window.Analytics && window.Analytics.track("qr_scanned");
   return true;
 }
@@ -1295,7 +1318,7 @@ const QR_SOURCES = {
       const path = await dialog.open({
         multiple: false,
         directory: false,
-        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"] }],
+        filters: [{ name: t("fileDialog.images"), extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"] }],
       });
       if (!path) return null;
       return invoke("qr_from_image_path", { path });
@@ -1320,24 +1343,27 @@ async function qrPasteImage() {
 }
 
 const LONG_PRESS_MS = 500;
-const LONG_PRESS_CLICK_GRACE_MS = 700;
 let longPressTimer = null;
-let longPressAt = 0;
-
-function longPressSwallowsClick() {
-  if (!longPressAt || Date.now() - longPressAt > LONG_PRESS_CLICK_GRACE_MS) return false;
-  longPressAt = 0;
-  return true;
-}
+let pressEndedInSelection = false;
 
 function armLongPress(id) {
   cancelLongPress();
   longPressTimer = setTimeout(() => {
     longPressTimer = null;
-    longPressAt = Date.now();
+    pressEndedInSelection = true;
     if (selectMode) toggleSelection(id);
     else enterSelectMode(id);
   }, LONG_PRESS_MS);
+}
+
+function wireLongPressClick() {
+  const list = $("codes-list");
+  list.addEventListener("pointerdown", () => { pressEndedInSelection = false; }, true);
+  list.addEventListener("click", (e) => {
+    if (!pressEndedInSelection) return;
+    pressEndedInSelection = false;
+    e.stopPropagation();
+  }, true);
 }
 
 function cancelLongPress() {
@@ -1346,7 +1372,6 @@ function cancelLongPress() {
 }
 
 function enterSelectMode(seedId) {
-  editMode = false;
   selectMode = true;
   selectedIds = seedId ? [seedId] : [];
   loadBulkPhones();
@@ -1356,13 +1381,7 @@ function enterSelectMode(seedId) {
 function exitSelectMode() {
   selectMode = false;
   selectedIds = [];
-  closeContextMenu();
   renderCodes();
-}
-
-function toggleSelectMode() {
-  if (selectMode) exitSelectMode();
-  else enterSelectMode(null);
 }
 
 function toggleSelection(id) {
@@ -1374,11 +1393,6 @@ function toggleSelection(id) {
 
 function bulkSelectAll() {
   selectedIds = filteredCreds().map((c) => c.id);
-  syncSelectionUi();
-}
-
-function bulkClearSelection() {
-  selectedIds = [];
   syncSelectionUi();
 }
 
@@ -1415,41 +1429,136 @@ async function loadBulkPhones() {
   renderBulkBar();
 }
 
+function selectedCredentials() {
+  return credentials.filter((c) => selectedIds.includes(c.id));
+}
+
 function renderBulkBar() {
   const bar = $("bulk-bar");
   if (!bar) return;
   const on = selectMode && currentScreen === "main";
   bar.classList.toggle("hidden", !on);
-  if (!on) return;
-  const n = selectedIds.length;
-  $("bulk-count").textContent = String(n);
-  $("bulk-count-label").textContent = tCount("codes.bulk.selected", n);
+  renderBottomNav(currentScreen);
+  const chosen = on ? selectedCredentials() : [];
+  const n = chosen.length;
+  if (n === 0 && bulkSheetOpen()) closeBulkSheet();
+  const countLabel = on ? tCount("codes.bulk.selected", n) : "";
+  if ($("select-status").textContent !== countLabel) $("select-status").textContent = countLabel;
+  if (!on) {
+    $("select-notes").classList.add("hidden");
+    return;
+  }
+  const only = n === 1 ? chosen[0] : null;
+  if ($("bulk-count-label").textContent !== countLabel) $("bulk-count-label").textContent = countLabel;
+  $("bulk-copy").classList.toggle("hidden", !only);
+  $("bulk-copy").disabled = !only || !codeMap[only.id];
+  $("bulk-edit").classList.toggle("hidden", !only);
   $("bulk-folders").disabled = n === 0;
   $("bulk-delete").disabled = n === 0;
-  const phonesUsable = !!linkState.linked && bulkPhones.length > 0;
+  const phonesUsable =
+    !!linkState.linked && bulkPhones.length > 0 && !(n > 0 && chosen.every((c) => c.server_id == null));
   $("bulk-phones").classList.toggle("hidden", !phonesUsable);
   $("bulk-phones").disabled = n === 0;
+
+  const rejected = only ? rejectedReasons(only) : [];
+  $("select-note-rejected").classList.toggle("hidden", rejected.length === 0);
+  $("select-note-rejected-text").textContent = rejected.join("\n");
+  $("select-note-org").classList.toggle("hidden", !(only && only.is_shared));
+  $("select-note-org-text").textContent = only && only.is_shared ? orgCodeTooltip(only) : "";
+  $("select-notes").classList.toggle("hidden", rejected.length === 0 && !(only && only.is_shared));
 }
 
-function openBulkFolderMenu() {
-  if (!selectedIds.length) return;
-  const items = [];
-  if (folders.length) {
-    items.push({ header: t("codes.bulk.foldersAssign") });
-    folders.forEach((f) =>
-      items.push({ label: f.name, icon: CTX_ICONS.folder, onClick: () => applyBulkFolder(f.id) })
-    );
-    items.push({ separator: true });
-  } else {
-    items.push({ header: t("codes.bulk.foldersNone") });
-  }
-  items.push({
-    label: t("codes.bulk.foldersRemove"),
-    icon: CTX_ICONS.trash,
-    danger: true,
-    onClick: () => applyBulkFolder(null),
+async function copySelectedCode() {
+  if (selectedIds.length !== 1) return;
+  if (await copyCode(selectedIds[0])) exitSelectMode();
+}
+
+function editSelectedCode() {
+  if (selectedIds.length === 1) openEdit(selectedIds[0]);
+}
+
+function deleteSelection() {
+  const chosen = selectedCredentials();
+  if (chosen.length === 1) confirmDeleteCredential(chosen[0]);
+  else confirmBulkDelete();
+}
+
+const BEHIND_BULK_SHEET = ["screen-main", "update-banner"];
+
+function setBehindBulkSheetInert(inert) {
+  BEHIND_BULK_SHEET.forEach((id) => { $(id).inert = inert; });
+}
+
+function bulkSheetOpen() {
+  return !$("bulk-sheet").classList.contains("hidden");
+}
+
+function closeBulkSheet() {
+  $("bulk-sheet").classList.add("hidden");
+  $("bulk-sheet-body").innerHTML = "";
+  setBehindBulkSheetInert(false);
+}
+
+function openBulkSheet(title, sections) {
+  const body = $("bulk-sheet-body");
+  body.innerHTML = "";
+  $("bulk-sheet-title").textContent = title;
+  sections.forEach((section) => {
+    if (section.label) {
+      const label = document.createElement("div");
+      label.className = "section-label";
+      label.textContent = section.label;
+      body.appendChild(label);
+    }
+    if (!section.rows.length) return;
+    const group = document.createElement("div");
+    group.className = "group";
+    section.rows.forEach((item) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "row has-tile" + (item.danger ? " danger" : "");
+      row.innerHTML =
+        '<span class="row-tile">' + item.icon + "</span>" +
+        '<span class="row-text"><span class="row-label"></span></span>';
+      const label = row.querySelector(".row-label");
+      label.textContent = item.label;
+      if (item.ltr) label.setAttribute("dir", "ltr");
+      if (item.badge) {
+        const badge = document.createElement("span");
+        badge.className = "row-badge";
+        badge.textContent = item.badge;
+        row.appendChild(badge);
+      }
+      row.addEventListener("click", () => {
+        closeBulkSheet();
+        item.onClick();
+      });
+      group.appendChild(row);
+    });
+    body.appendChild(group);
   });
-  openMenuFromButton($("bulk-folders"), items);
+  $("bulk-sheet").classList.remove("hidden");
+  setBehindBulkSheetInert(true);
+  const first = body.querySelector(".row");
+  if (first) first.focus();
+}
+
+function openBulkFolderSheet() {
+  if (!selectedIds.length) return;
+  openBulkSheet(t("codes.bulk.folders"), [
+    {
+      label: folders.length ? t("codes.bulk.foldersAssign") : t("codes.bulk.foldersNone"),
+      rows: folders.map((f) => ({ label: f.name, icon: CTX_ICONS.folder, onClick: () => applyBulkFolder(f.id) })),
+    },
+    {
+      rows: [{
+        label: t("codes.bulk.foldersRemove"),
+        icon: CTX_ICONS.trash,
+        danger: true,
+        onClick: () => applyBulkFolder(null),
+      }],
+    },
+  ]);
 }
 
 async function applyBulkFolder(folderId) {
@@ -1468,29 +1577,30 @@ async function applyBulkFolder(folderId) {
   }
 }
 
-function openBulkPhoneMenu() {
+function openBulkPhoneSheet() {
   if (!selectedIds.length || !bulkPhones.length) return;
-  const items = [{ header: t("codes.bulk.phonesAttach") }];
-  bulkPhones.forEach((p) =>
-    items.push({
-      label: p.phone,
-      hint: p.ids === null ? t("codes.bulk.phoneAllHint") : "",
-      icon: CTX_ICONS.phone,
-      ltr: true,
-      onClick: () => applyBulkPhone(p.id, "add"),
-    })
-  );
-  items.push({ separator: true }, { header: t("codes.bulk.phonesDetach") });
-  bulkPhones.forEach((p) =>
-    items.push({
-      label: p.phone,
-      icon: CTX_ICONS.trash,
-      danger: true,
-      ltr: true,
-      onClick: () => applyBulkPhone(p.id, "remove"),
-    })
-  );
-  openMenuFromButton($("bulk-phones"), items);
+  openBulkSheet(t("codes.bulk.phones"), [
+    {
+      label: t("codes.bulk.phonesAttach"),
+      rows: bulkPhones.map((p) => ({
+        label: p.phone,
+        badge: p.ids === null ? t("codes.bulk.phoneAllHint") : "",
+        icon: CTX_ICONS.phone,
+        ltr: true,
+        onClick: () => applyBulkPhone(p.id, "add"),
+      })),
+    },
+    {
+      label: t("codes.bulk.phonesDetach"),
+      rows: bulkPhones.map((p) => ({
+        label: p.phone,
+        icon: CTX_ICONS.trash,
+        danger: true,
+        ltr: true,
+        onClick: () => applyBulkPhone(p.id, "remove"),
+      })),
+    },
+  ]);
 }
 
 async function applyBulkPhone(phoneId, action) {
@@ -1529,13 +1639,20 @@ function confirmBulkDelete() {
     toast(tCount("codes.bulk.deleteOrgOnly", sharedCount));
     return;
   }
-  const anySynced = chosen.some((c) => !c.is_shared && c.server_id != null);
+  const syncedCount = chosen.filter((c) => !c.is_shared && c.server_id != null).length;
+  const question =
+    syncedCount === 0
+      ? "codes.bulk.deleteConfirm"
+      : syncedCount === deletable
+        ? "codes.bulk.deleteConfirmSynced"
+        : "codes.bulk.deleteConfirmMixed";
   const message =
-    tCount(anySynced ? "codes.bulk.deleteConfirmSynced" : "codes.bulk.deleteConfirm", deletable) +
+    tCount(question, deletable) +
     (sharedCount > 0 ? " " + tCount("codes.bulk.deleteOrgKept", sharedCount) : "");
+  const ids = chosen.map((c) => c.id);
   openConfirm(message, async () => {
     try {
-      const removed = await invoke("credentials_bulk_delete", { ids: [...selectedIds] });
+      const removed = await invoke("credentials_bulk_delete", { ids });
       await loadData();
       requestSync();
       toast(tCount("codes.bulk.deleteDone", removed));
@@ -1547,14 +1664,11 @@ function confirmBulkDelete() {
 }
 
 const CTX_ICONS = {
-  copy: '<svg viewBox="0 0 24 24" class="ic"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   edit: '<svg viewBox="0 0 24 24" class="ic"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   phone: '<svg viewBox="0 0 24 24" class="ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>',
   trash: '<svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
   folderPlus: '<svg viewBox="0 0 24 24" class="ic"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v5M9.5 13.5h5"/></svg>',
   folder: '<svg viewBox="0 0 24 24" class="ic"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
-  check: '<svg viewBox="0 0 24 24" class="ic"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
-  close: '<svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>',
 };
 
 let ctxTeardown = null;
@@ -1575,7 +1689,7 @@ function closeContextMenu() {
   }
 }
 
-function openContextMenu(x, y, items, opts) {
+function openContextMenu(x, y, items) {
   closeContextMenu();
   const menu = $("ctx-menu");
   if (!menu) return;
@@ -1588,13 +1702,6 @@ function openContextMenu(x, y, items, opts) {
       menu.appendChild(sep);
       return;
     }
-    if (it.header) {
-      const head = document.createElement("div");
-      head.className = "ctx-header";
-      head.textContent = it.header;
-      menu.appendChild(head);
-      return;
-    }
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ctx-item" + (it.danger ? " danger" : "");
@@ -1602,13 +1709,6 @@ function openContextMenu(x, y, items, opts) {
     btn.innerHTML = (it.icon || "") + "<span></span>";
     const label = btn.querySelector("span");
     label.textContent = it.label;
-    if (it.ltr) label.setAttribute("dir", "ltr");
-    if (it.hint) {
-      const hint = document.createElement("span");
-      hint.className = "ctx-hint";
-      hint.textContent = it.hint;
-      btn.appendChild(hint);
-    }
     btn.addEventListener("click", () => {
       closeContextMenu();
       it.onClick();
@@ -1624,7 +1724,7 @@ function openContextMenu(x, y, items, opts) {
   const rtl = (document.documentElement.dir || "rtl") === "rtl";
   const pad = 6;
   let left = rtl ? x - rect.width : x;
-  let top = opts && opts.above ? y - rect.height : y;
+  let top = y;
   left = Math.max(pad, Math.min(left, window.innerWidth - rect.width - pad));
   top = Math.max(pad, Math.min(top, window.innerHeight - rect.height - pad));
   menu.style.left = left + "px";
@@ -1670,43 +1770,6 @@ function openContextMenu(x, y, items, opts) {
     window.removeEventListener("resize", onScroll);
     window.removeEventListener("blur", onScroll);
   };
-}
-
-function openMenuFromButton(btn, items) {
-  const r = btn.getBoundingClientRect();
-  const rtl = (document.documentElement.dir || "rtl") === "rtl";
-  openContextMenu(rtl ? r.right : r.left, r.top - 6, items, { above: true });
-}
-
-function openCodeContextMenu(e, c) {
-  if (selectMode) {
-    openContextMenu(e.clientX, e.clientY, [
-      { label: t("codes.bulk.selectAll"), icon: CTX_ICONS.check, onClick: bulkSelectAll },
-      { label: t("menu.exitSelect"), icon: CTX_ICONS.close, onClick: exitSelectMode },
-    ]);
-    return;
-  }
-  openContextMenu(e.clientX, e.clientY, [
-    { label: t("menu.copyCode"), icon: CTX_ICONS.copy, onClick: () => copyCode(c.id) },
-    { label: t("menu.select"), icon: CTX_ICONS.check, onClick: () => enterSelectMode(c.id) },
-    {
-      label: c.is_shared ? t("credential.sharedEditTitle") : t("menu.edit"),
-      icon: CTX_ICONS.edit,
-      onClick: () => openEdit(c.id),
-    },
-    linkState.linked && {
-      label: t("menu.assignPhones"),
-      icon: CTX_ICONS.phone,
-      onClick: () => openEdit(c.id, { focusPhones: true }),
-    },
-    !c.is_shared && { separator: true },
-    !c.is_shared && {
-      label: t("menu.delete"),
-      icon: CTX_ICONS.trash,
-      danger: true,
-      onClick: () => confirmDeleteCredential(c),
-    },
-  ]);
 }
 
 function openFolderContextMenu(e, folderId) {
@@ -1909,7 +1972,6 @@ function resetFormPickers() {
 function renderLogoPreview() {
   const label = $("f-label").value;
   const prev = $("logo-preview");
-  prev.className = "logo-preview" + (window.Brands.hasBrandLogo(selectedLogo, label) ? " has-brand" : "");
   prev.innerHTML = window.Brands.brandLogoInner(selectedLogo, label);
 }
 
@@ -2460,6 +2522,10 @@ function confirmDeleteCredential(c) {
       await invoke("credential_delete", { id: c.id });
       await loadData();
       requestSync();
+      if (selectMode) {
+        toast(tCount("codes.bulk.deleteDone", 1));
+        exitSelectMode();
+      }
     } catch (err) {
       toast(te(String(err)));
     }
@@ -2494,7 +2560,7 @@ function openConfirm(text, cb, opts) {
   confirmCb = cb;
   $("confirm-no").classList.remove("hidden");
   const yes = $("confirm-yes");
-  yes.className = opts && opts.primary ? "btn-primary" : "btn-danger";
+  yes.className = opts && opts.primary ? "text-btn strong" : "text-btn strong danger";
   yes.textContent = (opts && opts.label) || t("common.delete");
   $("confirm-modal").classList.remove("hidden");
 }
@@ -2504,7 +2570,7 @@ function openAlert(text) {
   confirmCb = null;
   $("confirm-no").classList.add("hidden");
   const yes = $("confirm-yes");
-  yes.className = "btn-primary";
+  yes.className = "text-btn strong";
   yes.textContent = t("common.ok");
   $("confirm-modal").classList.remove("hidden");
 }
@@ -2536,6 +2602,9 @@ function codeLimitMessage() {
 
 let renamingFolderId = null;
 
+const FOLDER_TILE =
+  '<span class="row-tile"><svg viewBox="0 0 24 24" class="ic"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>';
+
 function foldersModalOpen() {
   const m = $("folders-modal");
   return !!m && !m.classList.contains("hidden");
@@ -2559,15 +2628,16 @@ function renderFoldersManage() {
   $("folders-empty").classList.toggle("hidden", folders.length > 0);
   folders.forEach((f) => {
     const item = document.createElement("div");
-    item.className = "folder-manage-item";
+    item.className = "row has-tile";
     item.innerHTML =
-      '<span class="fname">' + escapeHtml(f.name) + "</span>" +
-      '<div class="folder-manage-actions">' +
-      '<button class="folder-action-btn" data-act="rename" title="' + escapeAttr(t("folders.rename")) + '">' +
+      FOLDER_TILE +
+      '<span class="row-text"><span class="row-label" dir="auto">' + escapeHtml(f.name) + "</span></span>" +
+      '<button type="button" class="icon-btn small" data-act="rename" title="' + escapeAttr(t("folders.rename")) +
+      '" aria-label="' + escapeAttr(t("folders.rename")) + '">' +
       '<svg viewBox="0 0 24 24" class="ic"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
-      '<button class="folder-action-btn danger" data-act="delete" title="' + escapeAttr(t("folders.delete")) + '">' +
-      '<svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>' +
-      "</div>";
+      '<button type="button" class="icon-btn small danger" data-act="delete" title="' + escapeAttr(t("folders.delete")) +
+      '" aria-label="' + escapeAttr(t("folders.delete")) + '">' +
+      '<svg viewBox="0 0 24 24" class="ic"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>';
     item.querySelector('[data-act="rename"]').onclick = () => beginRename(item, f);
     item.querySelector('[data-act="delete"]').onclick = () => confirmDeleteFolder(f);
     wrap.appendChild(item);
@@ -2576,22 +2646,27 @@ function renderFoldersManage() {
 
 function beginRename(item, f) {
   renamingFolderId = f.id;
-  item.innerHTML = "";
+  item.innerHTML = FOLDER_TILE;
   const input = document.createElement("input");
   input.type = "text";
+  input.className = "row-field";
   input.value = f.name;
-  const actions = document.createElement("div");
-  actions.className = "folder-manage-actions";
+  input.setAttribute("aria-label", t("folders.rename"));
   const save = document.createElement("button");
-  save.className = "folder-action-btn";
+  save.type = "button";
+  save.className = "icon-btn small";
+  save.title = t("common.save");
+  save.setAttribute("aria-label", t("common.save"));
   save.innerHTML = '<svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg>';
   const cancel = document.createElement("button");
-  cancel.className = "folder-action-btn";
+  cancel.type = "button";
+  cancel.className = "icon-btn small";
+  cancel.title = t("common.cancel");
+  cancel.setAttribute("aria-label", t("common.cancel"));
   cancel.innerHTML = '<svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg>';
-  actions.appendChild(save);
-  actions.appendChild(cancel);
   item.appendChild(input);
-  item.appendChild(actions);
+  item.appendChild(save);
+  item.appendChild(cancel);
   input.focus();
   input.select();
   const commit = async () => {
@@ -2648,16 +2723,17 @@ function renderSyncChip() {
   const chip = $("sync-chip");
   const label = $("sync-chip-label");
   const timeEl = $("sync-chip-time");
-  const connectBtn = $("header-connect");
+  const local = $("sync-local");
   if (!chip || !label) return;
 
+  $("header-connect").classList.toggle("hidden", !!linkState.linked);
   if (!linkState.linked) {
     chip.classList.add("hidden");
     if (timeEl) timeEl.classList.add("hidden");
-    if (connectBtn) connectBtn.classList.remove("hidden");
+    if (local) local.classList.remove("hidden");
     return;
   }
-  if (connectBtn) connectBtn.classList.add("hidden");
+  if (local) local.classList.add("hidden");
   chip.classList.remove("hidden");
 
   let state, text, title, timeText;
@@ -3105,6 +3181,15 @@ async function openPhones() {
   await loadPhones();
 }
 
+function closePhoneCodeList() {
+  const phoneId = activePhoneDropdownId;
+  if (phoneId === null) return false;
+  activePhoneDropdownId = null;
+  renderPhones();
+  document.querySelector('[data-toggle-dropdown="' + CSS.escape(phoneId) + '"]').focus();
+  return true;
+}
+
 async function loadPhones() {
   showPhonesState("loading");
   try {
@@ -3149,10 +3234,10 @@ function renderPhones() {
 
       let badges = "";
       if (phone.is_primary)
-        badges += '<span class="mini-badge badge-primary">' + escapeHtml(t("phones.primary")) + "</span>";
+        badges += '<span class="row-badge">' + escapeHtml(t("phones.primary")) + "</span>";
       badges += phone.is_verified
-        ? '<span class="mini-badge badge-verified">' + escapeHtml(t("phones.verified")) + "</span>"
-        : '<span class="mini-badge badge-unverified">' + escapeHtml(t("phones.unverified")) + "</span>";
+        ? '<span class="row-badge ok">' + escapeHtml(t("phones.verified")) + "</span>"
+        : '<span class="row-badge danger">' + escapeHtml(t("phones.unverified")) + "</span>";
 
       let selector = "";
       if (!isAll) {
@@ -3160,12 +3245,16 @@ function renderPhones() {
         const tags = ids
           .map((credId, i) => {
             const acct = serverCodeAccount(credId);
+            const label = serverCodeLabel(credId);
+            const removeText = escapeAttr(
+              t("phones.removeCode", { name: acct ? label + " (" + acct + ")" : label })
+            );
             return (
               '<div class="assoc-tag"><span class="tag-position">' +
               (i + 1) +
               '</span><span class="assoc-tag-text">' +
               '<span class="assoc-tag-label">' +
-              escapeHtml(serverCodeLabel(credId)) +
+              escapeHtml(label) +
               "</span>" +
               (acct ? '<span class="assoc-tag-account">' + escapeHtml(acct) + "</span>" : "") +
               '</span><button type="button" class="tag-remove" data-remove-cred="' +
@@ -3173,8 +3262,10 @@ function renderPhones() {
               '" data-phone-id="' +
               escapeAttr(phone.id) +
               '" title="' +
-              escapeAttr(t("common.delete")) +
-              '">✕</button></div>'
+              removeText +
+              '" aria-label="' +
+              removeText +
+              '"><svg viewBox="0 0 24 24" class="ic"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>'
             );
           })
           .join("");
@@ -3189,18 +3280,18 @@ function renderPhones() {
         const items = filtered
           .map(
             (c, i) =>
-              '<button type="button" class="dropdown-item" data-add-cred="' +
+              '<button type="button" class="tag-option" data-add-cred="' +
               c.id +
               '" data-phone-id="' +
               escapeAttr(phone.id) +
-              '"><span class="dropdown-position">' +
+              '"><span class="tag-position">' +
               (i + 1) +
-              '</span><span class="dropdown-item-text">' +
-              '<span class="dropdown-item-label">' +
+              '</span><span class="assoc-tag-text">' +
+              '<span class="assoc-tag-label">' +
               escapeHtml(c.label) +
               "</span>" +
-              (c.account ? '<span class="dropdown-item-account">' + escapeHtml(c.account) + "</span>" : "") +
-              '</span><span class="dropdown-plus">+</span></button>'
+              (c.account ? '<span class="assoc-tag-account">' + escapeHtml(c.account) + "</span>" : "") +
+              '</span><svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg></button>'
           )
           .join("");
         const dropHidden = activePhoneDropdownId === phone.id ? "" : "hidden";
@@ -3212,26 +3303,26 @@ function renderPhones() {
           (ids.length === 0
             ? '<span class="tags-empty">' + escapeHtml(t("phones.noCodesAssociated")) + "</span>"
             : "") +
-          '<button type="button" class="btn-add-tag" data-toggle-dropdown="' +
+          '<button type="button" class="tag-add-btn" data-toggle-dropdown="' +
           escapeAttr(phone.id) +
-          '">+ ' +
+          '"><svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg><span>' +
           escapeHtml(t("phones.addCode")) +
-          "</button>" +
+          "</span></button>" +
           "</div>" +
-          '<div class="code-dropdown ' +
+          '<div class="code-dropdown tag-dropdown ' +
           dropHidden +
           '">' +
-          '<input type="text" class="dropdown-search" placeholder="' +
+          '<input type="text" class="tag-dropdown-search" placeholder="' +
           escapeAttr(t("phones.searchCode")) +
           '" value="' +
           escapeAttr(phoneDropdownSearchQuery) +
           '" data-search-phone-id="' +
           escapeAttr(phone.id) +
           '">' +
-          '<div class="dropdown-list">' +
+          '<div class="tag-dropdown-list">' +
           items +
           (filtered.length === 0
-            ? '<div class="dropdown-none">' + escapeHtml(t("phones.noCodesAvailable")) + "</div>"
+            ? '<div class="tag-dropdown-none">' + escapeHtml(t("phones.noCodesAvailable")) + "</div>"
             : "") +
           "</div></div></div>";
       }
@@ -3245,40 +3336,41 @@ function renderPhones() {
         : "";
 
       return (
-        '<div class="phone-card">' +
-        '<div class="phone-card-top">' +
-        '<div class="phone-icon-wrap"><svg viewBox="0 0 24 24" class="ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>' +
-        '<div class="phone-details">' +
+        '<div class="group">' +
+        '<div class="row has-big-tile">' +
+        '<span class="row-tile big"><svg viewBox="0 0 24 24" class="ic"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg></span>' +
+        '<span class="row-text">' +
         '<span class="phone-number" dir="ltr">' +
         escapeHtml(phone.phone_e164) +
         "</span>" +
-        '<div class="badge-row">' +
+        '<span class="badge-row">' +
         badges +
-        "</div></div>" +
-        '<div class="phone-actions">' +
-        '<button type="button" class="phone-icon-btn icon-reveal" data-reveal-pin="' +
+        "</span></span>" +
+        '<button type="button" class="icon-btn" data-reveal-pin="' +
         escapeAttr(phone.id) +
         '" ' +
         (phone.has_pin ? "" : "disabled") +
         ' title="' +
         escapeAttr(t("phones.revealPin")) +
+        '" aria-label="' +
+        escapeAttr(t("phones.revealPin")) +
         '"><svg viewBox="0 0 24 24" class="ic"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>' +
-        '<button type="button" class="phone-icon-btn icon-setpin" data-set-pin="' +
+        '<button type="button" class="icon-btn" data-set-pin="' +
         escapeAttr(phone.id) +
         '" title="' +
         escapeAttr(t("phones.setPin")) +
+        '" aria-label="' +
+        escapeAttr(t("phones.setPin")) +
         '"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>' +
-        "</div></div>" +
-        '<div class="phone-association">' +
-        '<label class="assoc-toggle"><input type="checkbox" class="assoc-checkbox" data-toggle-all="' +
+        "</div>" +
+        '<label class="row"><span class="row-text"><span class="row-label">' +
+        escapeHtml(t("phones.allCodesDefault")) +
+        '</span></span><span class="switch"><input type="checkbox" data-toggle-all="' +
         escapeAttr(phone.id) +
         '" ' +
         (isAll ? "checked" : "") +
-        '><span>' +
-        escapeHtml(t("phones.allCodesDefault")) +
-        "</span></label>" +
+        '><span class="switch-track"><span class="switch-thumb"></span></span></span></label>' +
         selector +
-        "</div>" +
         saveBtn +
         "</div>"
       );
@@ -3298,10 +3390,9 @@ function positionCodeDropdown() {
   const anchor = selector ? selector.querySelector(".tags-container") : null;
   if (!anchor) return;
 
-  const header = document.querySelector("#screen-phones .tab-header");
   const nav = $("bottom-nav");
   const margin = 8;
-  const topLimit = (header ? header.getBoundingClientRect().bottom : 0) + margin;
+  const topLimit = margin;
   const navTop = nav && !nav.classList.contains("hidden") ? nav.getBoundingClientRect().top : window.innerHeight;
   const bottomLimit = navTop - margin;
 
@@ -3309,7 +3400,7 @@ function positionCodeDropdown() {
   drop.style.width = Math.round(ar.width) + "px";
   drop.style.left = Math.round(ar.left) + "px";
 
-  const inner = drop.querySelector(".dropdown-list");
+  const inner = drop.querySelector(".tag-dropdown-list");
   drop.style.maxHeight = "none";
   if (inner) inner.style.maxHeight = "";
   const natural = drop.getBoundingClientRect().height;
@@ -3335,7 +3426,7 @@ function positionCodeDropdown() {
   if (height < natural) {
     drop.style.maxHeight = Math.round(height) + "px";
     if (inner) {
-      const search = drop.querySelector(".dropdown-search");
+      const search = drop.querySelector(".tag-dropdown-search");
       const chrome = (search ? search.getBoundingClientRect().height : 0) + 28;
       inner.style.maxHeight = Math.max(60, Math.round(height - chrome)) + "px";
     }
@@ -3428,7 +3519,13 @@ function bindPhoneEvents() {
       const pid = cb.dataset.toggleAll;
       const phone = currentPhones.find((p) => p.id === pid);
       if (phone) {
-        phone.totp_credential_ids = cb.checked ? null : [];
+        if (cb.checked) {
+          phone.heldCredentialIds = phone.totp_credential_ids;
+          phone.totp_credential_ids = null;
+        } else {
+          phone.totp_credential_ids = phone.heldCredentialIds || [];
+          phone.heldCredentialIds = null;
+        }
         renderPhones();
       }
     })
@@ -3449,13 +3546,14 @@ function bindPhoneEvents() {
 async function savePhoneCredentials(phoneId, btn) {
   const phone = currentPhones.find((p) => p.id === phoneId);
   if (!phone) return;
+  const stored = originalPhones.find((p) => p.id === phoneId);
+  const sent = phone.totp_credential_ids ? [...phone.totp_credential_ids] : null;
   btn.disabled = true;
   btn.textContent = t("common.saving");
   try {
-    const csv = phone.totp_credential_ids === null ? null : phone.totp_credential_ids.join(",");
-    await invoke("phone_set_credentials", { id: phoneId, csv });
-    const orig = originalPhones.find((p) => p.id === phoneId);
-    if (orig) orig.totp_credential_ids = phone.totp_credential_ids ? [...phone.totp_credential_ids] : null;
+    await invoke("phone_set_credentials", { id: phoneId, csv: sent === null ? null : sent.join(",") });
+    if (stored) stored.totp_credential_ids = sent;
+    if (sent === null) phone.heldCredentialIds = null;
     requestSync();
   } catch (err) {
     toast(te(String(err)));
@@ -3581,7 +3679,7 @@ async function loadAccount() {
     const isPremium = user.plan_icon === "Crown";
     const planName = user.plan_display_name || user.plan || "·";
     const planEl = $("account-plan-val");
-    planEl.className = "account-info-val account-plan " + (isPremium ? "plan-premium" : "plan-free");
+    planEl.className = "row-value account-info-val account-plan " + (isPremium ? "plan-premium" : "plan-free");
     const planIcon = isPremium
       ? '<svg viewBox="0 0 24 24" class="ic"><path d="M2 20h20M3 17l2-9 5 5 2-7 2 7 5-5 2 9"/></svg>'
       : '<svg viewBox="0 0 24 24" class="ic"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
@@ -3693,7 +3791,7 @@ async function confirmDisconnect() {
   if (session !== disconnectSession) return;
   setLoading($("disconnect-confirm"), false);
   $("disconnect-cancel").disabled = false;
-  if (!linkState.linked && TAB_SCREENS[currentScreen] && currentScreen !== "main") showScreen("main");
+  if (!linkState.linked && ACCOUNT_ONLY_SCREENS.includes(currentScreen)) showScreen("main");
   if (failure !== null) {
     showError("disconnect-error", te(String(failure)));
     return;
@@ -3748,15 +3846,15 @@ function renderDevices(devices) {
   list.innerHTML = "";
   devices.forEach((d) => {
     const row = document.createElement("div");
-    row.className = "device-row" + (d.is_this_device ? " is-this-device" : "");
+    row.className = "row";
     const info = document.createElement("div");
-    info.className = "device-info";
+    info.className = "row-text";
     const name = document.createElement("div");
-    name.className = "device-name";
+    name.className = "row-label device-name";
     name.textContent = (d.name || "").trim() || t("devices.unnamed");
     info.appendChild(name);
     const meta = document.createElement("div");
-    meta.className = "device-meta";
+    meta.className = "row-desc device-meta";
     meta.textContent = [d.app_version ? t("devices.version", { version: d.app_version }) : "", deviceSeenText(d)]
       .filter(Boolean)
       .join(" · ");
@@ -3764,13 +3862,13 @@ function renderDevices(devices) {
     row.appendChild(info);
     if (d.is_this_device) {
       const tag = document.createElement("span");
-      tag.className = "device-tag";
+      tag.className = "row-badge";
       tag.textContent = t("devices.thisDevice");
       row.appendChild(tag);
     } else {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "btn-ghost device-remove";
+      btn.className = "text-btn danger device-remove";
       btn.textContent = t("devices.remove");
       btn.addEventListener("click", () => confirmRemoveDevice(d));
       row.appendChild(btn);
@@ -3779,7 +3877,7 @@ function renderDevices(devices) {
   });
   if (devices.length === 0) {
     const empty = document.createElement("div");
-    empty.className = "device-empty";
+    empty.className = "sheet-empty";
     empty.textContent = t("devices.none");
     list.appendChild(empty);
   }
@@ -3827,73 +3925,60 @@ function setLimitBar(prefix, used, max) {
 
 let statusInfo = { portable: false, data_dir: "" };
 
-let openSettingsSectionName = null;
+const SETTINGS_PAGES = {
+  root: { title: "settings.title", parent: null },
+  data: { title: "settings.secData", parent: "root" },
+  security: { title: "settings.security", parent: "root" },
+  display: { title: "settings.secDisplay", parent: "root" },
+  general: { title: "settings.secGeneral", parent: "root" },
+  updates: { title: "updates.title", parent: "root" },
+  about: { title: "settings.secAbout", parent: "root" },
+  password: { title: "settings.changePassword", parent: "security" },
+};
 
-function settingsSectionEl(name) {
-  const acc = $("settings-accordion");
-  return acc ? acc.querySelector('.acc-item[data-section="' + name + '"]') : null;
-}
+let settingsPage = "root";
 
-function openSettingsSection(name, opts) {
-  const acc = $("settings-accordion");
-  if (!acc) return;
-  const instant = !!(opts && opts.instant);
-  acc.querySelectorAll(".acc-item").forEach((item) => {
-    const panel = item.querySelector(".acc-panel");
-    const head = item.querySelector(".acc-head");
-    const isTarget = item.getAttribute("data-section") === name;
-    if (isTarget) {
-      item.classList.add("open");
-      head.setAttribute("aria-expanded", "true");
-      if (instant) {
-        panel.style.transition = "none";
-        panel.style.maxHeight = "none";
-        requestAnimationFrame(() => { panel.style.transition = ""; });
-      } else {
-        panel.style.maxHeight = panel.scrollHeight + "px";
-        const done = () => { if (item.classList.contains("open")) panel.style.maxHeight = "none"; };
-        panel.addEventListener("transitionend", done, { once: true });
-        setTimeout(done, 400);
-      }
-    } else if (item.classList.contains("open")) {
-      item.classList.remove("open");
-      head.setAttribute("aria-expanded", "false");
-      panel.style.maxHeight = panel.scrollHeight + "px";
-      // Without this reflow the panel snaps shut instead of animating.
-      void panel.offsetHeight;
-      panel.style.maxHeight = "0px";
-    } else {
-      head.setAttribute("aria-expanded", "false");
-      panel.style.maxHeight = "0px";
-    }
+function openSettingsPage(name) {
+  const from = settingsPage;
+  if (from !== name && (from === "password" || name === "password")) resetChangePwForm();
+  settingsPage = name;
+  document.querySelectorAll("#screen-settings .settings-page").forEach((page) => {
+    page.classList.toggle("hidden", page.getAttribute("data-page") !== name);
   });
-  openSettingsSectionName = name;
+  renderSettingsTexts();
+  $("settings-scroll").scrollTop = 0;
+  if (currentScreen === "settings") renderBottomNav(currentScreen);
 }
 
-function closeSettingsSections() {
-  openSettingsSection(null);
+function enterSettingsPage(name) {
+  openSettingsPage(name);
+  $(name === "password" ? "cp-current" : "settings-back").focus();
 }
 
-function toggleSettingsSection(name) {
-  if (openSettingsSectionName === name) closeSettingsSections();
-  else openSettingsSection(name);
+function settingsBack() {
+  const from = settingsPage;
+  const parent = SETTINGS_PAGES[from].parent;
+  if (!parent) return;
+  openSettingsPage(parent);
+  document.querySelector(from === "password" ? "#change-pw-open" : '#settings-topics [data-topic="' + from + '"]').focus();
 }
 
-function refreshOpenSettingsSection() {
-  if (!openSettingsSectionName) return;
-  const item = settingsSectionEl(openSettingsSectionName);
-  if (!item) return;
-  const panel = item.querySelector(".acc-panel");
-  if (panel) panel.style.maxHeight = "none";
+function showSettingsRoot() {
+  openSettingsPage("root");
+  if (currentScreen !== "settings") showScreen("settings");
 }
 
-function wireSettingsAccordion() {
-  const acc = $("settings-accordion");
-  if (!acc) return;
-  acc.querySelectorAll(".acc-head").forEach((head) => {
-    const item = head.closest(".acc-item");
-    head.addEventListener("click", () => toggleSettingsSection(item.getAttribute("data-section")));
-  });
+function leavePhones() {
+  showSettingsRoot();
+  $("phones-open").focus();
+}
+
+function renderSettingsTexts() {
+  const page = SETTINGS_PAGES[settingsPage];
+  $("settings-title").textContent = t(page.title);
+  $("settings-back-label").textContent = page.parent ? t(SETTINGS_PAGES[page.parent].title) : "";
+  $("storage-mode").textContent = statusInfo.portable ? t("settings.portable") : t("settings.installed");
+  renderSettingsFooter();
 }
 
 function renderSettingsFooter() {
@@ -3943,9 +4028,7 @@ function openSettings() {
       .catch(() => {});
   }
   $("crash-toggle").checked = window.CrashReporter ? window.CrashReporter.isEnabled() : true;
-  $("storage-mode").textContent = statusInfo.portable ? t("settings.portable") : t("settings.installed");
   $("data-path").textContent = statusInfo.data_dir;
-  renderSettingsFooter();
   $("install-id-value").textContent = installId();
   resolveInstallId()
     .then((id) => { $("install-id-value").textContent = id; })
@@ -3953,17 +4036,16 @@ function openSettings() {
   $("update-autocheck-toggle").checked = updateAutoCheck;
   $("update-beta-toggle").checked = updateChannel === "beta";
   resetUpdateUi();
-  collapseChangePw();
+  resetChangePwForm();
   renderAccountSettings();
+  openSettingsPage("root");
   showScreen("settings");
-  openSettingsSection(null, { instant: true });
 }
 
 function resetUpdateUi() {
   if (updateBusy) return;
   const status = $("update-status");
-  status.classList.add("hidden");
-  status.className = "settings-sublabel hidden";
+  status.className = "update-status hidden";
   status.textContent = "";
   $("update-available-panel").classList.add("hidden");
   $("update-progress").classList.add("hidden");
@@ -3979,7 +4061,7 @@ function resetUpdateUi() {
 function setUpdateStatus(text, state) {
   const el = $("update-status");
   el.textContent = text;
-  el.className = "settings-sublabel is-" + state;
+  el.className = "update-status is-" + state;
 }
 
 const UPDATE_NOTES_SURFACES = {
@@ -4015,7 +4097,6 @@ function setUpdateNotes(surface, notes) {
 function setUpdateNotesOpen(surface, open) {
   $(surface.scope).classList.toggle("is-notes-open", open);
   $(surface.toggle).setAttribute("aria-expanded", open ? "true" : "false");
-  if (surface === UPDATE_NOTES_SURFACES.panel) revealUpdatesSection();
 }
 
 function toggleUpdateNotes(surface) {
@@ -4027,7 +4108,7 @@ function collapseUpdateNotes() {
   Object.keys(UPDATE_NOTES_SURFACES).forEach((key) => {
     const surface = UPDATE_NOTES_SURFACES[key];
     const el = $(surface.scope);
-    if (el && !el.classList.contains("hidden") && el.classList.contains("is-notes-open")) {
+    if (el.getClientRects().length && el.classList.contains("is-notes-open")) {
       setUpdateNotesOpen(surface, false);
       closed = true;
     }
@@ -4036,6 +4117,11 @@ function collapseUpdateNotes() {
 }
 
 function showUpdateAvailable(info) {
+  drawUpdateAvailable(info);
+  revealUpdatesPage();
+}
+
+function drawUpdateAvailable(info) {
   lastUpdateInfo = info;
   if (info.from_server) {
     const from = $("update-from-server");
@@ -4046,13 +4132,11 @@ function showUpdateAvailable(info) {
   $("update-available-title").textContent = t("updates.availableVersion", { version: info.version || "" });
   setUpdateNotes(UPDATE_NOTES_SURFACES.panel, info.notes);
   $("update-available-panel").classList.remove("hidden");
-  revealUpdatesSection();
 }
 
-function revealUpdatesSection() {
-  if (currentScreen !== "settings") return;
-  if (openSettingsSectionName !== "updates") openSettingsSection("updates");
-  else refreshOpenSettingsSection();
+function revealUpdatesPage() {
+  if (currentScreen !== "settings" || settingsPage === "password") return;
+  if (settingsPage !== "updates") enterSettingsPage("updates");
 }
 
 async function updateTelemetry(args) {
@@ -4101,10 +4185,8 @@ async function refreshServerConfig() {
 
 function notifyUpdateAvailable(info) {
   if (!info || !info.version) return;
-  if (currentScreen === "settings") {
-    showUpdateAvailable(info);
-    return;
-  }
+  drawUpdateAvailable(info);
+  if (currentScreen === "settings" && settingsPage === "updates") return;
   if (localStorage.getItem(UPDATE_NOTIFIED_KEY) === info.version) return;
   localStorage.setItem(UPDATE_NOTIFIED_KEY, info.version);
   showUpdateBanner(info);
@@ -4222,8 +4304,7 @@ function renderUpdateProgress(payload) {
       bannerBar.style.width = pct + "%";
     }
   }
-  setUpdateStatus(text, "checking");
-  revealUpdatesSection();
+  $("update-status").classList.add("hidden");
 }
 
 function setUpdateButtonsBusy(busy) {
@@ -4240,6 +4321,7 @@ async function installUpdate() {
   setUpdateButtonsBusy(true);
   hideError("forced-error");
   $("update-available-panel").classList.add("hidden");
+  revealUpdatesPage();
   renderUpdateProgress({ phase: "download", downloaded: 0, total: 0 });
   try {
     await invoke("install_update", await updateTelemetry({ channel: updateChannel, lang: LANG }));
@@ -4279,41 +4361,22 @@ function renderLanguageSelect() {
 
 function renderAccountSettings() {
   const linked = linkState.linked;
-  const synced = linkState.last_sync_at
-    ? t("sync.syncedAgo", { time: relativeTime(linkState.last_sync_at) })
-    : t("sync.notSynced");
-  const user = $("settings-user");
-  if (user) {
-    user.classList.toggle("hidden", !linked);
-    if (linked) {
-      $("settings-user-email").textContent = linkState.email || "";
-      $("settings-user-sub").textContent = synced;
-    }
-  }
-  const local = $("settings-local");
-  if (local) local.classList.toggle("hidden", linked);
+  $("settings-user").classList.toggle("hidden", !linked);
+  $("settings-local").classList.toggle("hidden", linked);
+  $("settings-closing").classList.toggle("hidden", !linked);
+  if (!linked) return;
+  const email = linkState.email || "";
+  $("settings-user-email").textContent = email;
+  $("settings-user-initial").textContent = email.trim().charAt(0).toUpperCase();
 }
 
-function collapseChangePw() {
-  $("change-pw-form").classList.add("hidden");
-  $("change-pw-open").classList.remove("hidden");
+function resetChangePwForm() {
   $("cp-current").value = "";
   $("cp-new").value = "";
   $("cp-confirm").value = "";
   hideError("cp-error");
   $("cp-success").classList.add("hidden");
   updateChangePwStrength();
-  refreshOpenSettingsSection();
-}
-
-function expandChangePw() {
-  $("change-pw-open").classList.add("hidden");
-  $("change-pw-form").classList.remove("hidden");
-  hideError("cp-error");
-  $("cp-success").classList.add("hidden");
-  updateChangePwStrength();
-  refreshOpenSettingsSection();
-  $("cp-current").focus();
 }
 
 async function doChangePassword(e) {
@@ -4470,8 +4533,7 @@ async function doExport() {
       path,
       exportPassword: exportIsEncrypted() ? $("export-enc-pw").value : null,
     });
-    const msg = t("exportImport.exportSuccess", { count });
-    $("export-success").textContent = msg;
+    $("export-success").textContent = tCount("exportImport.exportSuccess", count);
     $("export-success").classList.remove("hidden");
     setTimeout(() => {
       if (!$("export-modal").classList.contains("hidden")) closeExport();
@@ -4490,14 +4552,15 @@ function renderImportSources() {
   IMPORT_SOURCES.forEach((src) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "src-card";
+    btn.className = "row has-tile";
     btn.dataset.source = src.id;
     const logo = src.logo
       ? '<img src="' + src.logo + '" alt="" />'
       : '<svg viewBox="0 0 24 24" class="ic"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>';
     btn.innerHTML =
-      '<span class="src-card-logo">' + logo + "</span>" +
-      '<span class="src-card-name" data-i18n="exportImport.importSrc_' + src.id + '"></span>';
+      '<span class="row-tile">' + logo + "</span>" +
+      '<span class="row-text"><span class="row-label" data-i18n="exportImport.importSrc_' + src.id + '"></span></span>' +
+      '<svg viewBox="0 0 24 24" class="ic row-chevron"><path d="M9 18l6-6-6-6"/></svg>';
     btn.addEventListener("click", () => selectImportSource(src.id));
     grid.appendChild(btn);
   });
@@ -4661,9 +4724,9 @@ async function importPickFile(mode) {
   if (!dialog) return;
   const filters =
     mode === "qr"
-      ? [{ name: "QR / text", extensions: IMPORT_IMAGE_EXTS.concat(["txt"]) }]
+      ? [{ name: t("fileDialog.qrOrText"), extensions: IMPORT_IMAGE_EXTS.concat(["txt"]) }]
       : [{
-          name: "Authenticator export",
+          name: t("fileDialog.authExport"),
           extensions: (importSource && IMPORT_DOC_EXTS[importSource.id]) || ["json", "csv", "txt"],
         }];
   await runImportAction(async () => {
@@ -4731,7 +4794,7 @@ function renderImportPreview() {
       .join("");
     const tr = document.createElement("tr");
     tr.innerHTML =
-      '<td class="col-check"><input type="checkbox" ' + (row.selected ? "checked" : "") + " /></td>" +
+      '<td class="col-check"><input type="checkbox" class="check" ' + (row.selected ? "checked" : "") + " /></td>" +
       '<td class="cell-label">' + escapeHtml(row.item.label || "") + "</td>" +
       '<td class="cell-account" dir="ltr">' + escapeHtml(row.item.account || "·") + "</td>" +
       '<td class="cell-secret" dir="ltr">' + escapeHtml(masked) + "</td>" +
@@ -4793,10 +4856,10 @@ async function doImport() {
     }
     if (res.limit_skipped > 0) {
       const max = res.limit_max != null ? res.limit_max : (codeQuota() || {}).max;
-      const key = res.limit_skipped === 1
-        ? "exportImport.importLimitSkippedOne"
-        : "exportImport.importLimitSkipped";
-      const limitMsg = t(key, { count: res.limit_skipped, max });
+      const limitMsg = max == null
+        ? tCount("exportImport.importLimitSkippedNoMax", res.limit_skipped)
+        : t(res.limit_skipped === 1 ? "exportImport.importLimitSkippedOne" : "exportImport.importLimitSkipped",
+            { count: res.limit_skipped, max });
       if (res.imported === 0) {
         openAlert(limitMsg);
         return;
@@ -4963,7 +5026,7 @@ function wire() {
   $("logo-search").addEventListener("input", renderLogoGrid);
   wireClearableInput("logo-search", "logo-search-clear", renderLogoGrid);
   wireLogoGridScroll();
-  $("f-label").addEventListener("input", () => { if (selectedLogo === "generic") renderLogoPreview(); });
+  $("f-label").addEventListener("input", renderLogoPreview);
 
   $("folder-search").addEventListener("input", renderFolderOptions);
   $("folder-search").addEventListener("keydown", (e) => {
@@ -4984,23 +5047,21 @@ function wire() {
   $("qr-scan").addEventListener("click", qrScanScreens);
   $("qr-pick").addEventListener("click", qrPickImage);
   $("qr-paste").addEventListener("click", qrPasteImage);
-  $("btn-edit-toggle").addEventListener("click", () => {
-    editMode = !editMode;
-    if (editMode && selectMode) { selectMode = false; selectedIds = []; }
-    renderCodes();
-  });
-  $("btn-select-toggle").addEventListener("click", toggleSelectMode);
-
+  $("select-done").addEventListener("click", exitSelectMode);
   $("bulk-select-all").addEventListener("click", bulkSelectAll);
-  $("bulk-clear").addEventListener("click", bulkClearSelection);
-  $("bulk-folders").addEventListener("click", openBulkFolderMenu);
-  $("bulk-phones").addEventListener("click", openBulkPhoneMenu);
-  $("bulk-delete").addEventListener("click", confirmBulkDelete);
+  $("bulk-copy").addEventListener("click", copySelectedCode);
+  $("bulk-edit").addEventListener("click", editSelectedCode);
+  $("bulk-folders").addEventListener("click", openBulkFolderSheet);
+  $("bulk-phones").addEventListener("click", openBulkPhoneSheet);
+  $("bulk-delete").addEventListener("click", deleteSelection);
+  $("bulk-sheet-cancel").addEventListener("click", closeBulkSheet);
+  $("bulk-sheet").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeBulkSheet();
+  });
+  wireLongPressClick();
   $("btn-folders").addEventListener("click", openFoldersModal);
   $("btn-org-collections").addEventListener("click", toggleOrgCollections);
   $("folders-close").addEventListener("click", closeFoldersModal);
-  $("btn-settings").addEventListener("click", openSettings);
-  $("btn-lock").addEventListener("click", lockNow);
 
   $("edit-back").addEventListener("click", () => showScreen("main"));
   $("edit-cancel").addEventListener("click", () => showScreen("main"));
@@ -5047,14 +5108,16 @@ function wire() {
     } catch (err) { toast(te(String(err))); }
   });
 
-  $("settings-back").addEventListener("click", () => showScreen("main"));
+  $("settings-back").addEventListener("click", settingsBack);
+  document.querySelectorAll("#settings-topics [data-topic]").forEach((row) => {
+    row.addEventListener("click", () => enterSettingsPage(row.getAttribute("data-topic")));
+  });
   $("install-id-row").addEventListener("click", async () => {
     if (await clipboardWrite(installId())) toast(t("settings.installIdCopied"));
   });
   $("change-pw-form").addEventListener("submit", doChangePassword);
   $("cp-new").addEventListener("input", updateChangePwStrength);
-  $("change-pw-open").addEventListener("click", expandChangePw);
-  $("change-pw-cancel").addEventListener("click", collapseChangePw);
+  $("change-pw-open").addEventListener("click", () => enterSettingsPage("password"));
 
   $("update-check-btn").addEventListener("click", () => runUpdateCheck("manual"));
   $("update-now-btn").addEventListener("click", installUpdate);
@@ -5106,8 +5169,6 @@ function wire() {
 
   $("import-open").addEventListener("click", openImport);
   $("import-cancel").addEventListener("click", closeImport);
-  $("import-cancel2").addEventListener("click", closeImport);
-  $("import-cancel3").addEventListener("click", closeImport);
   $("import-back-source").addEventListener("click", () => {
     hideError("import-error");
     showImportStep("source");
@@ -5276,9 +5337,13 @@ function wire() {
     if (!item) return;
     const tab = item.getAttribute("data-tab");
     if (tab === "codes") showScreen("main");
-    else if (tab === "phones") openPhones();
-    else if (tab === "account") openAccount();
+    else if (tab === "account" && linkState.linked) openAccount();
+    else if (tab === "account") openConnect(currentScreen);
+    else if (TAB_SCREENS[currentScreen] === "settings") showSettingsRoot();
+    else openSettings();
   });
+  $("phones-open").addEventListener("click", openPhones);
+  $("phones-back").addEventListener("click", leavePhones);
 
   $("phones-retry").addEventListener("click", loadPhones);
   $("phone-reveal-cancel").addEventListener("click", closePhoneReveal);
@@ -5305,7 +5370,6 @@ function wire() {
     window.CrashReporter && window.CrashReporter.setEnabled(e.target.checked);
   });
 
-  wireSettingsAccordion();
   wireFolderPillScroll();
   wireCodeDropdownReposition();
   wireGlobalKeys();
@@ -5361,11 +5425,20 @@ function wireGlobalKeys() {
       }
       if (forcedModalOpen() || policyWallOpen()) { e.preventDefault(); return; }
       if (contextMenuOpen()) return;
-      if (selectMode && !document.querySelector(".modal-overlay:not(.hidden)")) {
+      const openModals = document.querySelectorAll(".modal-overlay:not(.hidden)");
+      const openModal = openModals[openModals.length - 1];
+      if (openModal) {
+        if (openModal.id === "folders-modal") closeFoldersModal();
+        else if (openModal.id === "bulk-sheet") closeBulkSheet();
+        else openModal.classList.add("hidden");
+        if (openModal.id === "confirm-modal") confirmCb = null;
+        return;
+      }
+      if (selectMode) {
         exitSelectMode();
         return;
       }
-      if (!document.querySelector(".modal-overlay:not(.hidden)") && collapseUpdateNotes()) return;
+      if (collapseUpdateNotes()) return;
       if (currentScreen === "main" && $("search-input").value) {
         clearInputField("search-input", "search-clear", renderCodes);
         $("search-input").focus();
@@ -5376,21 +5449,15 @@ function wireGlobalKeys() {
         closePhoneDropdown();
         return;
       }
-      const openModals = document.querySelectorAll(".modal-overlay:not(.hidden)");
-      const openModal = openModals[openModals.length - 1];
-      if (openModal) {
-        if (openModal.id === "folders-modal") closeFoldersModal();
-        else openModal.classList.add("hidden");
-        confirmCb = null;
-        return;
-      }
-      if (currentScreen === "edit" || currentScreen === "settings") showScreen("main");
+      if (currentScreen === "settings") settingsBack();
+      else if (currentScreen === "phones" && !closePhoneCodeList()) leavePhones();
+      else if (currentScreen === "edit") showScreen("main");
       return;
     }
     const tag = (e.target.tagName || "").toLowerCase();
     const inField = tag === "input" || tag === "textarea" || tag === "select";
-    if (selectMode && currentScreen === "main" && !inField && !contextMenuOpen() &&
-        !document.querySelector(".modal-overlay:not(.hidden)")) {
+    if (document.querySelector(".modal-overlay:not(.hidden)")) return;
+    if (selectMode && currentScreen === "main" && !inField && !contextMenuOpen()) {
       if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
         bulkSelectAll();
@@ -5398,7 +5465,7 @@ function wireGlobalKeys() {
       }
       if (e.key === "Delete") {
         e.preventDefault();
-        confirmBulkDelete();
+        deleteSelection();
         return;
       }
     }
@@ -5439,6 +5506,7 @@ async function init() {
   await loadI18n();
 
   applyTheme();
+  setWindowTheme();
 
   if (!localStorage.getItem("cs_lang")) {
     let osLang = DEFAULT_LANG;
@@ -5496,8 +5564,6 @@ window.__csInternals = {
   shouldCheckUpdatesNow,
   syncRequestDecision,
   requestSync,
-  openSettingsSection,
-  toggleSettingsSection,
   positionCodeDropdown,
   updatePillFades,
   scrollActivePillIntoView,
@@ -5521,12 +5587,8 @@ window.__csInternals = {
   enforceForcedUpdate,
   enterSelectMode,
   exitSelectMode,
-  toggleSelectMode,
   toggleSelection,
   bulkSelectAll,
-  bulkClearSelection,
-  openBulkFolderMenu,
-  openBulkPhoneMenu,
   applyBulkFolder,
   applyBulkPhone,
   confirmBulkDelete,
@@ -5547,7 +5609,7 @@ window.__csInternals = {
       activeFolder, activeCollection, orgCollectionsHidden,
       orgGroupings: orgGroupings().map((c) => c.id),
       lang: LANG, vaultUnlocked, lastSyncAt, syncing, syncQueued,
-      openSection: openSettingsSectionName, selectMode, selectedIds: [...selectedIds], bulkPhones,
+      settingsPage, selectMode, selectedIds: [...selectedIds], bulkPhones,
       editingId, selectedLogo, selectedFolderIds: [...selectedFolderIds],
       logoShown, logoMatches: logoMatches.length, logoGridRenderMs: window.__csLogoGridRenderMs,
       assocChecked: { ...assocChecked },
@@ -5584,4 +5646,4 @@ window.__csInternals = {
   renderSyncChip,
 };
 
-window.addEventListener("DOMContentLoaded", init);
+window.addEventListener("DOMContentLoaded", () => { init().finally(reportMainWindowReady); });
