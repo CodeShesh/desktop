@@ -36,7 +36,59 @@
 
 ## [Unreleased]
 ### he
+- ב-Windows 11 האייקון של Code Shesh מופיע בשורת המשימות ליד השעון, ולא מוסתר מתחת לחץ. אם בחרתם בעצמכם להסתיר אותו, הבחירה שלכם נשמרת.
+- כשמחברים את האפליקציה לחשבון, מחשב עם Windows 11 מופיע עכשיו כ-Windows 11 ולא כ-Windows 10.
+- מראה חדש לכל המסכים וגם לחלון החיפוש המהיר: רקע אפור, משטחים מעוגלים בלי מסגרות, וטבעת שמראה כמה שניות נשארו לכל קוד.
+- ההגדרות מסודרות לפי נושאים: נתונים, אבטחה, תצוגה, כללי, עדכונים ואודות. נעילת הכספת נמצאת בראש המסך, מתחת לחשבון, וניתוק החשבון בתחתיתו.
+- סרגל תחתון חדש עם קודים, חשבון והגדרות, שמוצג גם בלי חשבון. הטלפונים עברו לתוך ההגדרות, מתחת לשורת החשבון.
+- הסמלים בכותרת של מסך הקודים הוסרו, ואיתם מצב העריכה. כדי לערוך או למחוק קוד בוחרים אותו.
+- לחיצה ימנית על קוד בוחרת אותו ומציגה בתחתית סרגל פעולות: העתקת קוד, עריכה, תיקיות, טלפונים ומחיקה. כשנבחרו כמה קודים מוצגות רק הפעולות שמתאימות לכמה קודים. מהמקלדת בוחרים במקש התפריט או ב-Shift+F10.
+- הטקסטים בכל המסכים ובהודעות השגיאה נוסחו מחדש, באותו ניסוח כמו בשאר האפליקציות של קוד שש.
+- אחרי ייבוא שבו חלק מהקודים לא נכנסו בגלל מגבלת התוכנית, ההודעה מציגה את מספר המגבלה רק כשיש כזה. אחרי ייצוא של קוד אחד כתוב "קוד אחד".
+- שמות סוגי הקבצים בחלונות בחירת הקובץ מוצגים בעברית כשהאפליקציה בעברית.
+- מקש Escape סוגר קודם את החלון הפתוח, ורק אחר כך מנקה את החיפוש.
+- מחיקה של כמה קודים מוחקת בדיוק את הקודים שהופיעו בשאלת האישור.
+- לפני מחיקה של קוד, שאלת האישור מזכירה שהשירות ימשיך לבקש קוד אימות בכניסה, ואומרת מה אפשר לשחזר אחרי המחיקה.
+- במסך הקודים בלי חשבון, הסנכרון עם חשבון הוא עכשיו כפתור בקצה הכותרת.
+- בלי חשבון, ההגדרות נפתחות באזהרה שהקודים שמורים רק במחשב הזה ואין להם גיבוי, עם כפתור לסנכרון עם חשבון.
+- המפתח שמקבלים מהשירות נקרא עכשיו "מפתח הגדרה", והקוד שמקישים בשיחה נקרא "קוד אישי לשיחה".
+- קוד בלי לוגו מציג שתי אותיות מהשם במקום אות אחת, גם בחלון החיפוש המהיר.
+- האותיות של קוד בלי לוגו מדלגות על סימנים ואימוג'י בשם: "Acme - Work" מציג AW ולא A-.
+- בדף הטלפונים, הכפתור שמוסיף קוד לטלפון נקרא עכשיו "שיוך קוד".
+- בדף הטלפונים, הפעלה של "כל הקודים" כבר לא מוחקת את הרשימה: כיבוי המתג לפני השמירה מחזיר את הקודים שהיו.
+- שינוי שנעשה בדף הטלפונים בזמן שהשמירה בדרך כבר לא מוצג כאילו נשמר.
+- יותר מרווח בין החלק העליון של החלון לבין התוכן, בכל המסכים.
+- שורת הכותרת של החלון מתאימה את עצמה לערכת הנושא שבחרתם: בהירה בערכה הבהירה וכהה בערכה הכהה.
+- פס הגלילה מוצג רק בזמן גלילה, ונעלם זמן קצר אחריה.
+- החלון נפתח כשהדף שלו כבר מצויר: בלי דף ריק לרגע, ובלי שורת כותרת שמחליפה שפה או צבע אחרי הפתיחה. בעברית שורת הכותרת נשארת מימין לשמאל גם כשהחלון חוזר מהמגש.
+- חלון שנסגר כשהוא מוגדל על כל המסך נפתח עכשיו בגודל ובמקום הרגילים שלו, ולא מוגדל.
 ### en
+- On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
+- When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
+- A new look for every screen and for the quick search window: a grey page, rounded surfaces without frames, and a ring that shows how many seconds each code has left.
+- Settings are arranged by topic: Data, Security, Display, General, Updates and About. Lock vault is at the top of the screen, under the account, and Disconnect account is at the bottom.
+- A new bottom bar with Codes, Account and Settings, shown without an account too. Phones moved into Settings, under the account row.
+- The icons in the header of the codes screen are gone, and edit mode with them. To edit or delete a code, select it.
+- A right click on a code selects it and shows an action bar at the bottom: Copy code, Edit, Folders, Phones and Delete. With several codes selected, only the actions that fit several codes are shown. From the keyboard, press the context menu key or Shift+F10.
+- The texts on every screen and in the error messages were rewritten, with the same wording as the other Code Shesh apps.
+- After an import that leaves some codes out because of the plan limit, the message shows the limit number only when there is one. After an export of one code it reads "1 code".
+- The file type names in the file windows are shown in Hebrew when the app is in Hebrew.
+- Escape closes the open window first, and clears the search only after that.
+- Deleting several codes removes exactly the codes that the confirmation asked about.
+- Before a code is deleted, the confirmation reminds you that the service will still ask for a verification code when you sign in, and says what can be restored.
+- On the codes screen without an account, Sync is now a button at the end of the header.
+- Without an account, Settings opens with a warning that your codes are stored only on this computer and have no backup, with a button to sync with an account.
+- The key you get from a service is now called "setup key", and the code you enter in a call is called "personal call code".
+- A code without a logo shows two letters of its name instead of one, in the quick search window too.
+- The letters of a code without a logo skip signs and emoji in the name: "Acme - Work" shows AW, not A-.
+- On the phones page, the button that adds a code to a phone is now called "Assign code".
+- On the phones page, turning "All codes" on no longer loses the list: turning the switch off again before saving brings the codes back.
+- A change made on the phones page while a save is on its way is no longer shown as saved.
+- More room between the top of the window and the content, on every screen.
+- The title bar of the window follows the theme you chose: light in the light theme and dark in the dark theme.
+- The scrollbar shows only while you scroll, and goes away shortly after.
+- The window opens with its page already drawn, with no empty page for a moment and no title bar that changes its language or colour after it opens. In Hebrew the title bar also stays right to left when the window comes back from the tray.
+- A window that was closed maximized now opens at its normal size and place, not maximized.
 
 ## [0.3.0] - 2026-12-20
 ### he

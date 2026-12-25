@@ -92,6 +92,7 @@ commands.allow = [
   # Tray, window chrome, hotkey, autostart
   "tray_update",
   "set_titlebar_rtl",
+  "main_window_ready",
   "set_hotkey",
   "set_close_to_tray",
   "autostart_status",

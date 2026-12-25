@@ -8,6 +8,14 @@ const http = require("http");
 const puppeteer = require("puppeteer-core");
 
 const UI_DIR = path.resolve(__dirname, "../ui");
+const TAURI_CONF = path.resolve(__dirname, "../src-tauri/tauri.conf.json");
+
+function appContentSecurityPolicy() {
+  const csp = JSON.parse(fs.readFileSync(TAURI_CONF, "utf8")).app.security.csp;
+  return Object.entries(csp)
+    .map(([directive, sources]) => `${directive} ${sources}`)
+    .join("; ");
+}
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -20,6 +28,7 @@ const MIME = {
 };
 
 function serveUi() {
+  const CSP = appContentSecurityPolicy();
   const server = http.createServer((req, res) => {
     const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
     const file = path.join(UI_DIR, rel === "/" ? "index.html" : rel);
@@ -27,7 +36,10 @@ function serveUi() {
       res.writeHead(404);
       return res.end();
     }
-    res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream" });
+    res.writeHead(200, {
+      "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
+      "Content-Security-Policy": CSP,
+    });
     res.end(fs.readFileSync(file));
   });
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));

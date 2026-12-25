@@ -50,6 +50,20 @@ function wireClearableInput(inputId, btnId, onChange) {
   sync();
 }
 
+const scrollThumbTimers = new WeakMap();
+
+document.addEventListener(
+  "scroll",
+  (e) => {
+    const area = e.target;
+    if (!(area instanceof Element)) return;
+    area.classList.add("is-scrolling");
+    clearTimeout(scrollThumbTimers.get(area));
+    scrollThumbTimers.set(area, setTimeout(() => area.classList.remove("is-scrolling"), 800));
+  },
+  { capture: true, passive: true }
+);
+
 const OTP_WARN_SECONDS = 10;
 const OTP_URGENT_SECONDS = 5;
 

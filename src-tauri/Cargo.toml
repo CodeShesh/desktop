@@ -115,16 +115,20 @@ reqwest = { version = "0.12", default-features = false, features = [
 # when the palette opened and give it the focus back before synthesizing keys,
 # so a code is never typed into Code Shesh's own windows (GUI only).
 # `Win32_System_Registry` additionally carries the "start with Windows" HKCU Run
-# entry (see src/autostart.rs).
+# entry (see src/autostart.rs) and the tray icon's place on the Windows 11
+# taskbar; `Win32_UI_Shell` and `Win32_System_Com` resolve the known-folder
+# paths Explorer stores there (see src/tray_promotion.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     # `Win32_Security` only carries SECURITY_ATTRIBUTES, which RegCreateKeyExW
     # takes (as a null pointer here — the key inherits the user's own ACL).
     "Win32_Security",
+    "Win32_System_Com",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ], optional = true }
 
@@ -136,6 +140,8 @@ tauri-build = { version = "2", optional = true , features = [] }
 # key, so no tracked file carries a signature made with the real updater key.
 minisign = "=0.10.0"
 tempfile = "3"
+# The version ordering the updater plugin applies, for the dev build tests.
+semver = "1"
 
 # The vault's Argon2id is meant to be expensive, and an unoptimized Argon2id
 # takes seconds per derivation, so the tests that open a vault raise only the

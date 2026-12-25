@@ -17,7 +17,8 @@
         "height": 680,
         "minWidth": 420,
         "minHeight": 640,
-        "resizable": true
+        "resizable": true,
+        "visible": false
       },
       {
         "label": "palette",

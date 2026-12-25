@@ -14,6 +14,76 @@ function Get-ReleaseVersion {
     return [string]$conf.version
 }
 
+function Get-DevVersion {
+    param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][int]$RunNumber)
+
+    if ($Version -notmatch '\A(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\z') {
+        throw "A dev build starts from a released version such as 0.3.0, and the repository says $Version."
+    }
+    if ($RunNumber -lt 1) { throw 'The dev build number must be a positive whole number.' }
+    return '{0}.{1}.{2}-dev.{3}' -f $Matches['major'], $Matches['minor'], ([long]$Matches['patch'] + 1), $RunNumber
+}
+
+function Test-PreReleaseVersion {
+    param([Parameter(Mandatory)][string]$Version)
+    return ($Version -split '\+', 2)[0].Contains('-')
+}
+
+function Assert-ReleaseTarget {
+    param([Parameter(Mandatory)][string]$Target, [Parameter(Mandatory)][string]$Version)
+
+    if ($Target -cne 'dev' -and (Test-PreReleaseVersion $Version)) {
+        throw "$Version is a pre-release version, and a pre-release version is never published to $Target."
+    }
+}
+
+function Set-ReleaseVersion {
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$Version)
+
+    [void](Get-ReleaseVersion -RepoRoot $RepoRoot)
+    $edits = @(
+        @{ Path = Join-Path $RepoRoot 'src-tauri\tauri.conf.json'; Pattern = '(?m)^(\s*"version"\s*:\s*")[^"]*(")' },
+        @{ Path = Join-Path $RepoRoot 'src-tauri\Cargo.toml'; Pattern = '(?m)^(version\s*=\s*")[^"]*(")' }
+    )
+    foreach ($edit in $edits) {
+        $text = [System.IO.File]::ReadAllText($edit.Path)
+        $updated = [regex]::new($edit.Pattern).Replace($text, "`${1}$Version`${2}", 1)
+        [System.IO.File]::WriteAllText($edit.Path, $updated)
+    }
+    $written = Get-ReleaseVersion -RepoRoot $RepoRoot
+    if ($written -cne $Version) { throw "Writing the version $Version left the repository at $written." }
+}
+
+function Get-ReleaseGate {
+    param(
+        [Parameter(Mandatory)][string]$EventName,
+        [Parameter(Mandatory)][string]$Ref,
+        [Parameter(Mandatory)][string]$Sha,
+        [AllowEmptyCollection()][object[]]$Pulls = @()
+    )
+
+    $none = [pscustomobject]@{ Build = $false; Title = '' }
+    if ($Ref -cne 'refs/heads/main') { return $none }
+    if ($EventName -ceq 'workflow_dispatch') { return [pscustomobject]@{ Build = $true; Title = '' } }
+    if ($EventName -cne 'push') { return $none }
+
+    foreach ($pull in $Pulls) {
+        $labels = @($pull.labels | ForEach-Object { $_.name })
+        if ($pull.merged_at -and $pull.merge_commit_sha -ceq $Sha -and $pull.base.ref -ceq 'main' -and $labels -ccontains 'release:dev') {
+            return [pscustomobject]@{ Build = $true; Title = ([string]$pull.title -replace '[\r\n]+', ' ').Trim() }
+        }
+    }
+    return $none
+}
+
+function Get-DevReleaseNotes {
+    param([Parameter(Mandatory)][string]$Version, [AllowEmptyString()][string]$Title = '')
+
+    $plainTitle = ($Title -replace '[\u2010-\u2015\u2043\u2212\uFE58\uFE63\uFF0D]', '-').Trim()
+    $text = if ($plainTitle) { "Dev build ${Version}: $plainTitle" } else { "Dev build $Version" }
+    return [pscustomobject]@{ Ok = $true; HeText = $text; EnText = $text }
+}
+
 function Get-ReleaseArtifacts {
     param([Parameter(Mandatory)][string]$ArtifactDir, [Parameter(Mandatory)][string]$Version)
 
