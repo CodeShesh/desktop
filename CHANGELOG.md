@@ -62,6 +62,7 @@
 - פס הגלילה מוצג רק בזמן גלילה, ונעלם זמן קצר אחריה.
 - החלון נפתח כשהדף שלו כבר מצויר: בלי דף ריק לרגע, ובלי שורת כותרת שמחליפה שפה או צבע אחרי הפתיחה. בעברית שורת הכותרת נשארת מימין לשמאל גם כשהחלון חוזר מהמגש.
 - חלון שנסגר כשהוא מוגדל על כל המסך נפתח עכשיו בגודל ובמקום הרגילים שלו, ולא מוגדל.
+- חלון שנסגר כשהוא מוגדל על מסך שכבר לא מחובר נפתח עכשיו על מסך מחובר.
 ### en
 - On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 - When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
@@ -89,6 +90,7 @@
 - The scrollbar shows only while you scroll, and goes away shortly after.
 - The window opens with its page already drawn, with no empty page for a moment and no title bar that changes its language or colour after it opens. In Hebrew the title bar also stays right to left when the window comes back from the tray.
 - A window that was closed maximized now opens at its normal size and place, not maximized.
+- A window that was closed maximized on a screen that is no longer connected now opens on a connected screen.
 
 ## [0.3.0] - 2026-12-20
 ### he
