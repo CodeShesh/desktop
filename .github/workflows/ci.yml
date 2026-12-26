@@ -102,6 +102,10 @@ jobs:
         working-directory: .
         run: node tests-js/password-strength.test.js
 
+      - name: Check that every brand icon has a colour
+        working-directory: .
+        run: node tests-js/brand-colours.test.js
+
       - name: Install minisign
         id: minisign
         working-directory: .

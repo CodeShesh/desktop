@@ -164,10 +164,11 @@ function renderResults() {
             : t("codes.orgBadgeTooltip"))
         : "");
     row.innerHTML =
-      '<div class="code-logo">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
+      '<div class="code-logo"></div>' +
       '<div class="pal-info"><div class="pal-label" dir="auto">' + orgGlyph + escapeHtml(c.label) + "</div>" + acct + "</div>" +
       '<span class="pal-digits" data-code>------</span>' +
       '<div class="code-ring" data-ring><span data-secs></span></div>';
+    window.Brands.drawBrandLogo(row.querySelector(".code-logo"), c.logo, c.label);
     row.addEventListener("click", () => {
       selected = i;
       renderSelection();

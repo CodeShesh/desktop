@@ -1042,7 +1042,7 @@ function renderCodes() {
 
     card.innerHTML =
       '<span class="code-check"><svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></span>' +
-      '<div class="code-logo">' + window.Brands.brandLogoInner(c.logo, c.label) + "</div>" +
+      '<div class="code-logo"></div>' +
       '<div class="code-info"><div class="code-label" dir="auto">' +
       escapeHtml(c.label) +
       "</div>" + (sub ? '<div class="code-sub">' + sub + "</div>" : "") + "</div>" +
@@ -1053,6 +1053,7 @@ function renderCodes() {
       "</div>" +
       '<div class="code-ring" data-ring role="img"><span data-secs></span>' +
       '<svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></div>';
+    window.Brands.drawBrandLogo(card.querySelector(".code-logo"), c.logo, c.label);
 
     card.addEventListener("click", () => {
       if (selectMode) toggleSelection(c.id);
@@ -1971,8 +1972,7 @@ function resetFormPickers() {
 
 function renderLogoPreview() {
   const label = $("f-label").value;
-  const prev = $("logo-preview");
-  prev.innerHTML = window.Brands.brandLogoInner(selectedLogo, label);
+  window.Brands.drawBrandLogo($("logo-preview"), selectedLogo, label);
 }
 
 const LOGO_BATCH = 60;
@@ -1999,7 +1999,7 @@ function renderLogoGrid() {
     grid.appendChild(auto);
   }
 
-  const source = q ? window.Brands.BUNDLED_BRANDS : window.Brands.PICKER_BRANDS;
+  const source = q ? window.Brands.SEARCHABLE_BRANDS : window.Brands.PICKER_BRANDS;
   logoMatches = q ? source.filter((slug) => slug.includes(q)) : source.slice();
   if (!q && window.Brands.hasBrandLogo(selectedLogo) && !logoMatches.includes(selectedLogo)) {
     logoMatches.unshift(selectedLogo);
@@ -2021,7 +2021,7 @@ function appendLogoBatch() {
     b.disabled = editingShared;
     b.title = slug;
     b.dataset.slug = slug;
-    b.innerHTML = '<img class="brand-mono" src="assets/brands/' + slug + '.svg" alt="' + slug + '" draggable="false" loading="lazy" />';
+    window.Brands.drawBrandLogo(b, slug, slug, { lazy: true });
     b.onclick = () => { selectedLogo = slug; markSelectedLogoTile(); renderLogoPreview(); };
     frag.appendChild(b);
   });

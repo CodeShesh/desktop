@@ -15,6 +15,8 @@ Code Shesh is not open source (see `LICENSE`). This file lists the third-party m
 
 `ui/assets/brands/` holds 3,221 brand icons from [Simple Icons](https://simpleicons.org) 16.40.0. Each file is the icon of the same name in that release, unchanged apart from an added `<style>` element that sets the fill colour for light and dark themes.
 
+`ui/brand-colours.js` gives each of those icons the brand's official colour from the data file of the same Simple Icons release, and marks the icons that are drawn in the text colour instead, because their colour would disappear on a light or on a dark row. `ui/brands.js` holds two logos that one colour cannot draw, Google and Microsoft, as drawings in several colours. The Google drawing is shown in place of the Simple Icons icon of the same name.
+
 Simple Icons as a project is released under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). As its [disclaimer](https://github.com/simple-icons/simple-icons/blob/develop/DISCLAIMER.md) says, that does not mean every icon in it is CC0, and an icon without licence data may still be under a licence. Icons that carry an explicit licence in the Simple Icons 16.40.0 data are not included here.
 
 The brand names and logos are trademarks of their owners. The app shows an icon only to identify the service a saved code belongs to, and this implies no affiliation with or endorsement by the owner. A brand owner who wants an icon removed can ask through [shesh.net/contact](https://shesh.net/contact) or by opening an issue in this repository.

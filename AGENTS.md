@@ -22,6 +22,7 @@ cargo test --locked
 
 cd ..
 node tests-js/password-strength.test.js
+node tests-js/brand-colours.test.js
 pwsh -File scripts/tests/changelog-parse.tests.ps1
 pwsh -File scripts/tests/updater-signature.tests.ps1
 pwsh -File scripts/tests/release.tests.ps1
@@ -58,4 +59,4 @@ Breaking one is a defect.
 - The vault, sync, account linking, import parsers, codes and analytics come from the shared core, CodeShesh/core, pinned to one commit in `src-tauri/Cargo.toml`. The app implements only the core's `Http` trait, in `src-tauri/src/http.rs`. Moving the pin is a change of its own: read the core's changelog, and add to `ui/i18n/` every new error code the core can return.
 - The updater public key is embedded twice, in `src-tauri/tauri.conf.json` and in `src-tauri/src/selfupdate.rs`. A test fails if they differ. The rotation takes two releases: `docs/desktop/signing-key.md` in GlikMedia/Shesh.
 - `rust-toolchain.toml` names the Rust release that CI and the Release workflow build with. `scripts/install-minisign.ps1` names the minisign release, and `.github/workflows/release.yml` and `.github/workflows/ci.yml` the `tauri-cli` version, which follows the minor version of the `tauri` crate in `src-tauri/Cargo.toml`. Move them deliberately, each after seven days.
-- The brand icons in `ui/assets/brands/` and the list in `ui/brands.js` must match one for one. Every icon is the icon of the same name in the Simple Icons release named in `THIRD_PARTY_NOTICES.md`, with only the theme `<style>` added, and has no explicit `license` in that release's data.
+- The brand icons in `ui/assets/brands/` and the list in `ui/brands.js` must match one for one. Every icon is the icon of the same name in the Simple Icons release named in `THIRD_PARTY_NOTICES.md`, with only the theme `<style>` added, and has no explicit `license` in that release's data. `ui/brand-colours.js` holds one colour for each of those icons, from the same release's data, and `tests-js/brand-colours.test.js` fails when the three differ. `ui/brands.js` also holds two drawings in their own colours, Google and Microsoft; the Google drawing is shown in place of the icon file of that name.

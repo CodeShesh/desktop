@@ -18,6 +18,7 @@ const TOKENS = {
   dark: {
     page: "rgb(0, 0, 0)",
     surface: "rgb(23, 25, 30)",
+    tile: "rgb(38, 41, 49)",
     ink: "rgb(244, 245, 247)",
     line: "rgba(255, 255, 255, 0.12)",
     sheet: "rgb(27, 29, 35)",
@@ -27,6 +28,7 @@ const TOKENS = {
   light: {
     page: "rgb(242, 242, 246)",
     surface: "rgb(255, 255, 255)",
+    tile: "rgb(241, 242, 245)",
     ink: "rgb(11, 13, 18)",
     line: "rgba(12, 18, 34, 0.1)",
     sheet: "rgb(242, 242, 246)",
@@ -135,7 +137,7 @@ const TILE_NAMES = [
   { title: "a Hebrew name of one word", name: "מאגר", letters: "מא" },
   { title: "a lower case name", name: "atlas cloud", letters: "AC" },
   { title: "a letter with a combining mark", name: "e\u0301toile", letters: "E\u0301T" },
-  { title: "a known brand without a bundled icon", name: "Microsoft 365", letters: "M3" },
+  { title: "a known brand without a bundled icon", name: "Amazon Prime", letters: "AP" },
   { title: "a chosen logo that is not bundled", logo: "invented-harbor", name: "Blue Harbor", letters: "BH" },
   { title: "a right-to-left mark before each word", name: "\u200FBlue \u200FHarbor", letters: "BH" },
   { title: "a word without a letter or digit is skipped", name: "Acme - Work", letters: "AW" },
@@ -155,6 +157,28 @@ const TILE_BRANDS = [
   { title: "a chosen bundled logo", logo: "github", name: "Atlas Cloud", icon: "assets/brands/github.svg" },
   { title: "a name that matches a brand", logo: "generic", name: "GitHub", icon: "assets/brands/github.svg" },
 ];
+
+const GOOGLE_COLOURS = ["rgb(66, 133, 244)", "rgb(52, 168, 83)", "rgb(251, 188, 5)", "rgb(234, 67, 53)"];
+const MICROSOFT_COLOURS = ["rgb(242, 80, 34)", "rgb(127, 186, 0)", "rgb(0, 161, 241)", "rgb(255, 185, 0)"];
+const LOGOS = [
+  { id: "strong-colour", label: "Dropbox", stem: "dropbox" },
+  { id: "text-colour-on-dark", label: "GitHub", stem: "github", textColourOn: "dark" },
+  { id: "text-colour-on-light", label: "Atlas Cloud", logo: "snapchat", stem: "snapchat", textColourOn: "light" },
+  { id: "google", label: "Google", stem: "google", ownColours: GOOGLE_COLOURS },
+  { id: "microsoft-by-name", label: "Microsoft 365", stem: "microsoft", ownColours: MICROSOFT_COLOURS },
+  { id: "microsoft-chosen", label: "Blue Harbor", logo: "microsoft", stem: "microsoft", ownColours: MICROSOFT_COLOURS },
+];
+const CODES_WITH_LOGOS = {
+  list_data: {
+    ...LIST_DATA,
+    credentials: LOGOS.map(({ id, label, logo = "generic" }) => ({ ...LOCAL, id, server_id: id, label, logo, account: "dana@example.com" })),
+  },
+  codes_now: codesNow(21).map((code, i) => ({ ...code, id: LOGOS[i].id })),
+};
+const LOGO_SHARE_OF_SLOT = 0.75;
+const LEAST_SHARE_OF_A_PAINTED_COLOUR = 0.05;
+const WIDE_WINDOW = { width: 900, height: 680 };
+const PICKER_CELLS = LOGOS.slice(0, 5);
 
 function answersFor(vault, changed) {
   const lastSeen = new Date((CLOCK_START_SECONDS - 60) * 1000).toISOString();
@@ -337,7 +361,24 @@ const SCREENS = [
     ready: ".pal-row [data-code]",
     verify: verifyQuickSearchTiles,
   },
+  {
+    name: "codes with logos",
+    answers: CODES_WITH_LOGOS,
+    ready: ".code-card [data-code]",
+    drawnLine: TAB_BAR_LINE,
+    verify: verifyListPreviewAndPickerLogos,
+  },
+  {
+    name: "quick search for codes with logos",
+    file: "palette.html",
+    answers: CODES_WITH_LOGOS,
+    viewport: { width: 500, height: 372 },
+    ready: ".pal-row [data-code]",
+    verify: verifyQuickSearchLogos,
+  },
 ];
+
+let pixelReader;
 
 const failures = [];
 function check(ok, label, detail) {
@@ -888,6 +929,7 @@ function readTile(page, selector) {
     const graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(span.textContent)];
     return {
       letters: span.textContent,
+      background: getComputedStyle(tile).backgroundColor,
       fontSize: style.fontSize,
       fontWeight: style.fontWeight,
       tile: edges(tile),
@@ -913,11 +955,16 @@ function lettersOnOneCentredLine({ tile, span, drawn }) {
   );
 }
 
-function checkTiles({ label }, { title, fontSize }, tiles) {
+function checkTiles({ label, theme }, { title, fontSize }, tiles) {
   check(
     TILES.every(({ id, letters }) => tiles[id].letters === letters),
     `${label}: ${title} without a logo shows two letters of the name`,
     TILES.map(({ id, letters }) => ({ expected: letters, shown: tiles[id].letters }))
+  );
+  check(
+    Object.values(tiles).every((tile) => tile.background === TOKENS[theme].tile),
+    `${label}: the letters in ${title} sit on the tile colour`,
+    tiles
   );
   check(
     Object.values(tiles).every((tile) => tile.fontSize === fontSize && tile.fontWeight === "700"),
@@ -966,13 +1013,295 @@ async function verifyQuickSearchTiles(page, context) {
   checkTiles(context, QUICK_SEARCH_TILE, await readRowTiles(page, ".pal-row"));
 }
 
+function waitUntilLogoFilesShown(page) {
+  return page.waitForFunction(
+    () =>
+      [...document.querySelectorAll("img.brand-img")]
+        .filter((img) => img.checkVisibility())
+        .every((img) => img.complete && img.naturalWidth > 0),
+    { timeout: WAIT_MS }
+  );
+}
+
+async function readPaintedColours(page, selector) {
+  const box = await page.$eval(selector, (el) => {
+    el.scrollIntoView({ block: "nearest" });
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+  });
+  await waitTwoFrames(page);
+  const picture = await page.screenshot({ clip: box, encoding: "base64", captureBeyondViewport: false });
+  return pixelReader.evaluate(
+    async (encoded, leastShare) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${encoded}`)).blob());
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      const colourAt = (offset) => `rgb(${data[offset]}, ${data[offset + 1]}, ${data[offset + 2]})`;
+      const behind = colourAt(0);
+      const counts = new Map();
+      let paintedPixels = 0;
+      for (let offset = 0; offset < data.length; offset += 4) {
+        const colour = colourAt(offset);
+        if (colour === behind) continue;
+        counts.set(colour, (counts.get(colour) || 0) + 1);
+        paintedPixels += 1;
+      }
+      const colourAtShare = (across, down) =>
+        colourAt((Math.floor(bitmap.height * down) * bitmap.width + Math.floor(bitmap.width * across)) * 4);
+      return {
+        colours: [...counts]
+          .filter(([, count]) => count >= paintedPixels * leastShare)
+          .sort((one, other) => other[1] - one[1])
+          .map(([colour]) => colour),
+        quarters: [colourAtShare(0.32, 0.32), colourAtShare(0.68, 0.32), colourAtShare(0.32, 0.68), colourAtShare(0.68, 0.68)],
+      };
+    },
+    picture,
+    LEAST_SHARE_OF_A_PAINTED_COLOUR
+  );
+}
+
+async function readLogo(page, selector) {
+  const drawn = await page.$eval(selector, (slot) => {
+    const size = (el) => {
+      const { width, height } = el.getBoundingClientRect();
+      return { width, height };
+    };
+    const mark = slot.firstElementChild;
+    const style = getComputedStyle(slot);
+    return {
+      marks: slot.childElementCount,
+      kind: mark && mark.localName,
+      file: mark && mark.getAttribute("src"),
+      lazy: mark && mark.getAttribute("loading") === "lazy",
+      styleAttributes: slot.querySelectorAll("svg[style], svg [style]").length,
+      slot: size(slot),
+      mark: mark && size(mark),
+      background: style.backgroundColor,
+      padding: style.padding,
+    };
+  });
+  const { colours, quarters } = await readPaintedColours(page, selector);
+  return { ...drawn, painted: colours, quarters };
+}
+
+function rgbOfTableColour(paint) {
+  const [red, green, blue] = [0, 2, 4].map((at) => parseInt(String(paint).slice(at, at + 2), 16));
+  return `rgb(${red}, ${green}, ${blue})`;
+}
+
+function checkLogo({ label, theme }, where, { id, stem, textColourOn, ownColours }, drawn, tableColours) {
+  const what = `${where} for ${id}`;
+  const share = (side) => drawn.mark && drawn.mark[side] / drawn.slot[side];
+  check(drawn.marks === 1 && drawn.background === CLEAR, `${label}: ${what} holds one logo and no tile`, drawn);
+  check(
+    Math.abs(share("width") - LOGO_SHARE_OF_SLOT) < 0.01 && Math.abs(share("height") - LOGO_SHARE_OF_SLOT) < 0.01,
+    `${label}: the logo in ${what} is three quarters of its slot`,
+    drawn
+  );
+  if (ownColours) {
+    check(
+      drawn.kind === "svg" &&
+        drawn.styleAttributes === 0 &&
+        drawn.painted.length === ownColours.length &&
+        ownColours.every((colour) => drawn.painted.includes(colour)),
+      `${label}: ${what} is the drawing in the brand's own four colours`,
+      drawn
+    );
+    if (ownColours === MICROSOFT_COLOURS) {
+      check(
+        MICROSOFT_COLOURS.every((colour, quarter) => drawn.quarters[quarter] === colour),
+        `${label}: ${what} has each Microsoft colour in its own quarter`,
+        drawn
+      );
+    }
+    return;
+  }
+  const expected = textColourOn === theme ? TOKENS[theme].ink : rgbOfTableColour(tableColours[stem]);
+  check(
+    drawn.kind === "img" && drawn.file === `assets/brands/${stem}.svg` && drawn.painted[0] === expected,
+    `${label}: ${what} is painted ${textColourOn === theme ? "the text colour" : "the brand's colour from the table"}`,
+    { expected, ...drawn }
+  );
+}
+
+function readTableColours(page) {
+  return page.evaluate((stems) => Object.fromEntries(stems.map((stem) => [stem, window.BRAND_COLOURS?.[stem]])), LOGOS.map(({ stem }) => stem));
+}
+
+async function checkLogoRows(page, context, where, rowSelector) {
+  await waitUntilLogoFilesShown(page);
+  const tableColours = await readTableColours(page);
+  for (const logo of LOGOS) {
+    checkLogo(context, where, logo, await readLogo(page, `${rowSelector}[data-id="${logo.id}"] .code-logo`), tableColours);
+  }
+}
+
+async function verifyThemeSwitchRepaintsLogos(page, { label, theme }) {
+  const other = theme === "dark" ? "light" : "dark";
+  const tableColours = await readTableColours(page);
+  const switchTo = async (setting) => {
+    await page.evaluate((to) => setThemeSetting(to), setting);
+    await page.waitForFunction(() => !document.documentElement.classList.contains("theme-switching"), { timeout: WAIT_MS });
+  };
+  await page.evaluate(() => {
+    window.__logosBeforeSwitch = [...document.querySelectorAll(".code-card .code-logo > *")];
+  });
+  await switchTo(other);
+  const sameNodes = await page.evaluate(() =>
+    [...document.querySelectorAll(".code-card .code-logo > *")].every((mark, i) => mark === window.__logosBeforeSwitch[i])
+  );
+  check(sameNodes, `${label}: a switch to the ${other} theme redraws no logo`, sameNodes);
+  for (const logo of LOGOS.filter(({ ownColours }) => !ownColours)) {
+    checkLogo(
+      { label: `${label}, after a switch to the ${other} theme`, theme: other },
+      "a codes list row",
+      logo,
+      await readLogo(page, `.code-card[data-id="${logo.id}"] .code-logo`),
+      tableColours
+    );
+  }
+  await switchTo(theme);
+}
+
+function typeName(page, name) {
+  return page.evaluate((text) => {
+    const input = document.getElementById("f-label");
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, name);
+}
+
+async function verifyPreviewLogos(page, context) {
+  const { label, theme } = context;
+  const tableColours = await readTableColours(page);
+  for (const logo of LOGOS) {
+    await page.evaluate((code) => openEdit(code), logo.id);
+    await waitUntilStill(page);
+    await waitUntilLogoFilesShown(page);
+    checkLogo(context, "the edit form preview", logo, await readLogo(page, "#logo-preview"), tableColours);
+  }
+
+  await page.evaluate((code) => openEdit(code), LOGOS[0].id);
+  await typeName(page, "Northwind Mail");
+  const letters = await readTile(page, "#logo-preview");
+  check(
+    letters.letters === "NM" && letters.background === TOKENS[theme].tile,
+    `${label}: typing a name without a logo turns the preview into two letters on a tile`,
+    letters
+  );
+  await typeName(page, LOGOS[0].label);
+  await waitUntilLogoFilesShown(page);
+  checkLogo(
+    { ...context, label: `${label}, after the name is typed again` },
+    "the edit form preview",
+    LOGOS[0],
+    await readLogo(page, "#logo-preview"),
+    tableColours
+  );
+}
+
+function searchLogos(page, text) {
+  return page.evaluate((typed) => {
+    const input = document.getElementById("logo-search");
+    input.value = typed;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return [...document.querySelectorAll("#logo-grid .logo-tile")].map((cell) => cell.dataset.slug);
+  }, text);
+}
+
+async function checkPickerCells(page, context, where, tableColours) {
+  for (const logo of PICKER_CELLS) {
+    const selector = `#logo-grid .logo-tile[data-slug="${logo.stem}"]`;
+    await page.$eval(selector, (cell) => cell.scrollIntoView({ block: "center" }));
+    await waitUntilLogoFilesShown(page);
+    const drawn = await readLogo(page, selector);
+    checkLogo(context, `${where} of the logo picker`, { ...logo, id: logo.stem }, drawn, tableColours);
+    check(
+      drawn.padding === "0px" && (drawn.kind !== "img" || drawn.lazy),
+      `${context.label}: ${where} of the logo picker for ${logo.stem} has no padding and loads its file when it comes into view`,
+      drawn
+    );
+  }
+}
+
+async function verifyPickerLogos(page, context) {
+  const { label, theme } = context;
+  const tableColours = await readTableColours(page);
+  const chosenLogo = LOGOS.find(({ logo }) => logo === "snapchat");
+  await page.evaluate((code) => openEdit(code), chosenLogo.id);
+  await waitUntilShown(page, "#logo-grid .logo-tile");
+  await checkPickerCells(page, context, "a cell", tableColours);
+
+  const automatic = await page.$eval("#logo-grid .logo-tile.auto", (cell) => {
+    const style = getComputedStyle(cell);
+    return { background: style.backgroundColor, padding: style.padding };
+  });
+  check(
+    automatic.background === TOKENS[theme].tile && automatic.padding === "9px",
+    `${label}: the automatic cell of the logo picker keeps its tile`,
+    automatic
+  );
+
+  const chosen = await page.$$eval("#logo-grid .logo-tile.selected", (cells) =>
+    cells.map((cell) => ({ slug: cell.dataset.slug, ring: getComputedStyle(cell).boxShadow }))
+  );
+  check(
+    chosen.length === 1 &&
+      chosen[0].slug === chosenLogo.stem &&
+      chosen[0].ring.includes(TOKENS[theme].accent) &&
+      chosen[0].ring.includes("2px inset"),
+    `${label}: the chosen cell of the logo picker has the accent ring`,
+    chosen
+  );
+
+  const names = {};
+  for (const { stem } of PICKER_CELLS) {
+    const cell = await page.$(`#logo-grid .logo-tile[data-slug="${stem}"]`);
+    names[stem] = (await page.accessibility.snapshot({ root: cell })).name;
+  }
+  check(
+    PICKER_CELLS.every(({ stem }) => names[stem] === stem),
+    `${label}: every cell of the logo picker is named after its brand`,
+    names
+  );
+
+  await page.setViewport(WIDE_WINDOW);
+  await checkPickerCells(page, context, "a wide window's cell", tableColours);
+  await page.setViewport({ width: 420, height: 680 });
+
+  const found = await searchLogos(page, "micro");
+  check(
+    found.includes("microsoft") && found.includes("microbit") && found.every((slug) => slug.includes("micro")),
+    `${label}: a search in the logo picker finds Microsoft beside the bundled icons`,
+    found
+  );
+  await waitUntilLogoFilesShown(page);
+  const searched = await readLogo(page, '#logo-grid .logo-tile[data-slug="microsoft"]');
+  checkLogo(context, "a search result of the logo picker", { ...LOGOS[4], id: "microsoft" }, searched, tableColours);
+  await searchLogos(page, "");
+}
+
+async function verifyListPreviewAndPickerLogos(page, context) {
+  await checkLogoRows(page, context, "a codes list row", ".code-card");
+  await verifyThemeSwitchRepaintsLogos(page, context);
+  await verifyPreviewLogos(page, context);
+  await verifyPickerLogos(page, context);
+}
+
+async function verifyQuickSearchLogos(page, context) {
+  await checkLogoRows(page, context, "a quick search row", ".pal-row");
+}
+
 function drawTile(page, logo, name) {
   return page.evaluate(
     (chosen, label) => {
-      const holder = document.createElement("template");
-      holder.innerHTML = window.Brands.brandLogoInner(chosen, label);
-      const span = holder.content.querySelector("span.brand-initial");
-      const image = holder.content.querySelector("img.brand-img");
+      const holder = document.createElement("div");
+      window.Brands.drawBrandLogo(holder, chosen, label);
+      const span = holder.querySelector("span.brand-initial");
+      const image = holder.querySelector("img.brand-img");
       return {
         letters: span && span.textContent,
         icon: image && image.getAttribute("src"),
@@ -1490,6 +1819,7 @@ async function run() {
   const visits = [];
   try {
     browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: ["--no-first-run"] });
+    pixelReader = await browser.newPage();
     for (const combo of COMBOS) {
       for (const screen of SCREENS) {
         await checkScreen(browser, server.address().port, screen, combo, visits);
