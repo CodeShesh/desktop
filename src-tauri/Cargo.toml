@@ -138,7 +138,7 @@ tauri-build = { version = "2", optional = true , features = [] }
 [dev-dependencies]
 # The signer tauri-cli uses. Tests sign their update fixtures with a one-time
 # key, so no tracked file carries a signature made with the real updater key.
-minisign = "=0.10.0"
+minisign = "=0.11.0"
 tempfile = "3"
 # The version ordering the updater plugin applies, for the dev build tests.
 semver = "1"
