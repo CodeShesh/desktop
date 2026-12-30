@@ -259,8 +259,10 @@ const SCREENS = ["firstrun", "connect", "create", "unlock", "main", "edit", "set
 
 const TAB_SCREENS = { main: "codes", account: "account", settings: "settings", phones: "settings" };
 const ACCOUNT_ONLY_SCREENS = ["account", "phones"];
+const LOCKED_SCREENS = ["firstrun", "create", "unlock"];
 
 function showScreen(name) {
+  if (!vaultUnlocked && !LOCKED_SCREENS.includes(name)) return;
   const leavesSelection = name !== "main" && selectMode;
   if (currentScreen === "settings" && name !== "settings") resetChangePwForm();
   if (leavesSelection) {
@@ -322,6 +324,65 @@ function installId() {
 
 function hideError(id) {
   $(id).classList.add("hidden");
+}
+
+const filledAtRunTime = [
+  ...document.querySelectorAll(".modal-overlay :empty:not([data-i18n], input, img, svg *)"),
+];
+
+const FORGET_WITH_WINDOW = {
+  "bulk-sheet": () => setBehindBulkSheetInert(false),
+  "confirm-modal": () => { confirmCb = null; },
+  "disconnect-modal": () => {
+    disconnectSession += 1;
+    disconnectPreview = null;
+    setLoading($("disconnect-confirm"), false);
+    $("disconnect-cancel").disabled = false;
+  },
+  "folders-modal": () => { renamingFolderId = null; },
+  "import-modal": () => {
+    stopImportPasteWatch();
+    showImportEncryptedPane(null);
+    importItems = [];
+    importSource = null;
+  },
+  "phone-reveal-modal": () => clearInterval(phoneRevealTimer),
+};
+
+const windowSessions = new Map();
+let lastWindowSession = 0;
+
+function emptyTypedText(scope) {
+  scope.querySelectorAll("input:not([type=checkbox], [type=radio]), textarea").forEach((field) => { field.value = ""; });
+}
+
+function emptyWindow(id) {
+  const overlay = $(id);
+  emptyTypedText(overlay);
+  overlay.querySelectorAll(".reveal-toggle").forEach((btn) => {
+    showTypedPassword(btn, btn.parentElement.querySelector("input"), false);
+  });
+  filledAtRunTime.filter((el) => overlay.contains(el)).forEach((el) => { el.textContent = ""; });
+  if (FORGET_WITH_WINDOW[id]) FORGET_WITH_WINDOW[id]();
+}
+
+function openWindow(id) {
+  const overlay = $(id);
+  if (!vaultUnlocked && !overlay.hasAttribute("data-outlives-lock")) return false;
+  emptyWindow(id);
+  windowSessions.set(id, ++lastWindowSession);
+  overlay.classList.remove("hidden");
+  return true;
+}
+
+function closeWindow(id) {
+  $(id).classList.add("hidden");
+  windowSessions.delete(id);
+  emptyWindow(id);
+}
+
+function windowStillOpen(id, session) {
+  return windowSessions.get(id) === session;
 }
 
 function clearInputField(inputId, btnId, onChange) {
@@ -458,10 +519,11 @@ function renderPolicyUpdateWall() {
   if (!modal) return;
   const blocked = vaultUnlocked && !!orgPolicy.update_required;
   if (!blocked) {
-    modal.classList.add("hidden");
+    closeWindow("policy-update-modal");
     return;
   }
   const opening = modal.classList.contains("hidden");
+  if (opening) openWindow("policy-update-modal");
   const floor = orgPolicy.min_app_version || "";
   const versions = $("policy-update-versions");
   if (versions) {
@@ -483,7 +545,6 @@ function renderPolicyUpdateWall() {
     hideError("policy-update-error");
     $("policy-update-progress").classList.add("hidden");
   }
-  modal.classList.remove("hidden");
 }
 
 function policyWallOpen() {
@@ -536,24 +597,28 @@ function resetAutoLock() {
   }
 }
 
-async function lockNow() {
+function closeForLock() {
   clearTimeout(autoLockTimer);
   vaultUnlocked = false;
-  renderPolicyUpdateWall();
   cancelQueuedSync();
   connectPoller.stop();
-  closeDisconnect();
   closeDevices();
+  document.querySelectorAll(".modal-overlay:not([data-outlives-lock])").forEach((overlay) => closeWindow(overlay.id));
+  closeContextMenu();
+  emptyTypedText($("edit-form"));
+  bulkPhones = [];
   window.Analytics && window.Analytics.track("app_locked");
+  showScreen("unlock");
+  $("unlock-pw").value = "";
+  $("unlock-pw").focus();
+}
+
+async function lockNow() {
+  closeForLock();
   try {
     await invoke("vault_lock");
   } catch (e) {
   }
-  stopPolling();
-  bulkPhones = [];
-  showScreen("unlock");
-  $("unlock-pw").value = "";
-  $("unlock-pw").focus();
 }
 
 ["click", "keydown", "mousemove"].forEach((ev) =>
@@ -570,7 +635,7 @@ async function wireTauriEvents() {
     await ev.listen("account-state", () => onAccountState());
     await ev.listen("background-tick", () => onBackgroundTick());
     await ev.listen("vault-locked", () => {
-      if (vaultUnlocked) lockNow();
+      if (vaultUnlocked) closeForLock();
     });
   } catch (e) {
   }
@@ -1495,14 +1560,12 @@ function bulkSheetOpen() {
 }
 
 function closeBulkSheet() {
-  $("bulk-sheet").classList.add("hidden");
-  $("bulk-sheet-body").innerHTML = "";
-  setBehindBulkSheetInert(false);
+  closeWindow("bulk-sheet");
 }
 
 function openBulkSheet(title, sections) {
+  if (!openWindow("bulk-sheet")) return;
   const body = $("bulk-sheet-body");
-  body.innerHTML = "";
   $("bulk-sheet-title").textContent = title;
   sections.forEach((section) => {
     if (section.label) {
@@ -1538,7 +1601,6 @@ function openBulkSheet(title, sections) {
     });
     body.appendChild(group);
   });
-  $("bulk-sheet").classList.remove("hidden");
   setBehindBulkSheetInert(true);
   const first = body.querySelector(".row");
   if (first) first.focus();
@@ -1807,18 +1869,18 @@ function openAddChooser() {
     openAlert(codeLimitMessage());
     return;
   }
+  if (!openWindow("add-choose-modal")) return;
   ["choose-scan", "choose-upload", "choose-paste", "choose-manual"].forEach((id) => {
     const b = $(id);
     b.classList.remove("loading");
     b.disabled = false;
   });
-  $("add-choose-modal").classList.remove("hidden");
   $("choose-scan").focus();
   window.Analytics && window.Analytics.track("add_chooser_opened");
 }
 
 function closeAddChooser() {
-  $("add-choose-modal").classList.add("hidden");
+  closeWindow("add-choose-modal");
 }
 
 function addChooserOpen() {
@@ -2534,10 +2596,9 @@ function confirmDeleteCredential(c) {
 
 function openReveal() {
   if (editingId === null) return;
-  $("reveal-pw").value = "";
+  if (!openWindow("reveal-modal")) return;
   $("reveal-result").classList.add("hidden");
   hideError("reveal-error");
-  $("reveal-modal").classList.remove("hidden");
   $("reveal-pw").focus();
 }
 
@@ -2545,34 +2606,35 @@ async function doReveal() {
   hideError("reveal-error");
   const pw = $("reveal-pw").value;
   if (!pw) return;
+  const session = windowSessions.get("reveal-modal");
   try {
     const secret = await invoke("credential_reveal", { id: editingId, masterPassword: pw });
+    if (!windowStillOpen("reveal-modal", session)) return;
     $("reveal-secret").textContent = secret;
     $("reveal-result").classList.remove("hidden");
   } catch (err) {
-    showError("reveal-error", te(String(err)));
+    if (windowStillOpen("reveal-modal", session)) showError("reveal-error", te(String(err)));
   }
 }
 
 let confirmCb = null;
 function openConfirm(text, cb, opts) {
+  if (!openWindow("confirm-modal")) return;
   $("confirm-text").textContent = text;
   confirmCb = cb;
   $("confirm-no").classList.remove("hidden");
   const yes = $("confirm-yes");
   yes.className = opts && opts.primary ? "text-btn strong" : "text-btn strong danger";
   yes.textContent = (opts && opts.label) || t("common.delete");
-  $("confirm-modal").classList.remove("hidden");
 }
 
 function openAlert(text) {
+  if (!openWindow("confirm-modal")) return;
   $("confirm-text").textContent = text;
-  confirmCb = null;
   $("confirm-no").classList.add("hidden");
   const yes = $("confirm-yes");
   yes.className = "text-btn strong";
   yes.textContent = t("common.ok");
-  $("confirm-modal").classList.remove("hidden");
 }
 
 function codeQuota() {
@@ -2611,14 +2673,11 @@ function foldersModalOpen() {
 }
 
 function openFoldersModal() {
-  renderFoldersManage();
-  $("folder-name").value = "";
-  $("folders-modal").classList.remove("hidden");
+  if (openWindow("folders-modal")) renderFoldersManage();
 }
 
 function closeFoldersModal() {
-  renamingFolderId = null;
-  $("folders-modal").classList.add("hidden");
+  closeWindow("folders-modal");
 }
 
 function renderFoldersManage() {
@@ -2816,7 +2875,7 @@ async function handleAccountUnlinked() {
   if (currentScreen !== "unlock" && currentScreen !== "create" && currentScreen !== "firstrun") {
     showScreen("main");
   }
-  modal.classList.remove("hidden");
+  openWindow("unlinked-modal");
 }
 
 async function triggerSync(background) {
@@ -3563,32 +3622,29 @@ async function savePhoneCredentials(phoneId, btn) {
 }
 
 function openPhoneReveal(phoneId) {
+  if (!openWindow("phone-reveal-modal")) return;
   phoneModalId = phoneId;
-  $("phone-reveal-pw").value = "";
   hideError("phone-reveal-error");
   $("phone-reveal-result").classList.add("hidden");
   $("phone-reveal-form").classList.remove("hidden");
   $("phone-reveal-submit").classList.remove("hidden");
-  $("phone-reveal-modal").classList.remove("hidden");
   $("phone-reveal-pw").focus();
 }
 
 function closePhoneReveal() {
-  if (phoneRevealTimer) {
-    clearInterval(phoneRevealTimer);
-    phoneRevealTimer = null;
-  }
-  $("phone-reveal-modal").classList.add("hidden");
+  closeWindow("phone-reveal-modal");
 }
 
 async function doPhoneReveal() {
   hideError("phone-reveal-error");
   const pw = $("phone-reveal-pw").value.trim();
   if (!pw) return;
+  const session = windowSessions.get("phone-reveal-modal");
   const btn = $("phone-reveal-submit");
   setLoading(btn, true);
   try {
     const res = await invoke("phone_reveal_pin", { id: phoneModalId, password: pw });
+    if (!windowStillOpen("phone-reveal-modal", session)) return;
     $("phone-reveal-form").classList.add("hidden");
     btn.classList.add("hidden");
     $("phone-reveal-pin").textContent = res.pin || "----";
@@ -3603,23 +3659,21 @@ async function doPhoneReveal() {
       else cd.textContent = t("phones.revealCountdown", { s: secs });
     }, 1000);
   } catch (err) {
-    showError("phone-reveal-error", te(String(err)));
+    if (windowStillOpen("phone-reveal-modal", session)) showError("phone-reveal-error", te(String(err)));
   } finally {
     setLoading(btn, false);
   }
 }
 
 function openPhonePin(phoneId) {
+  if (!openWindow("phone-pin-modal")) return;
   phoneModalId = phoneId;
-  $("phone-pin-new").value = "";
-  $("phone-pin-pw").value = "";
   hideError("phone-pin-error");
-  $("phone-pin-modal").classList.remove("hidden");
   $("phone-pin-new").focus();
 }
 
 function closePhonePin() {
-  $("phone-pin-modal").classList.add("hidden");
+  closeWindow("phone-pin-modal");
 }
 
 async function doPhonePin() {
@@ -3722,17 +3776,12 @@ async function openDisconnect(opts) {
     if (session === disconnectSession) toast(te(String(err)));
     return;
   }
-  if (session !== disconnectSession || !vaultUnlocked) return;
+  if (session !== disconnectSession || !openWindow("disconnect-modal")) return;
   showDisconnectPreview(preview, false);
-  $("disconnect-modal").classList.remove("hidden");
 }
 
 function closeDisconnect() {
-  disconnectSession += 1;
-  disconnectPreview = null;
-  setLoading($("disconnect-confirm"), false);
-  $("disconnect-cancel").disabled = false;
-  $("disconnect-modal").classList.add("hidden");
+  closeWindow("disconnect-modal");
 }
 
 function disconnectCodeText(c) {
@@ -4225,6 +4274,7 @@ function skipsLeftText(count) {
 
 function renderForcedModal(info, skips) {
   forcedSkips = skips;
+  openWindow("forced-modal");
   $("forced-version").textContent = t("updates.forcedVersions", {
     current: info.current_version || "",
     version: info.version || "",
@@ -4240,7 +4290,6 @@ function renderForcedModal(info, skips) {
   $("forced-notes").textContent = notes;
   hideError("forced-error");
   $("forced-progress").classList.add("hidden");
-  $("forced-modal").classList.remove("hidden");
   if (blocked && vaultUnlocked) lockNow();
 }
 
@@ -4248,7 +4297,7 @@ async function skipForcedUpdate() {
   if (!forcedUpdateInfo || (forcedSkips && forcedSkips.blocked)) return;
   const version = forcedUpdateInfo.version || "";
   const next = await invoke("forced_update_skip", { version });
-  $("forced-modal").classList.add("hidden");
+  closeWindow("forced-modal");
   toast(skipsLeftText(next.remaining));
 }
 
@@ -4478,31 +4527,21 @@ function updateExportSubmitState() {
 }
 
 function openExport() {
+  if (!openWindow("export-modal")) return;
   const preferred = document.querySelector(
     'input[name="export-format"][value="aegis-encrypted"]'
   );
   if (preferred) preferred.checked = true;
-  $("export-pw").value = "";
-  $("export-enc-pw").value = "";
-  $("export-enc-pw2").value = "";
   $("export-ack").checked = false;
   $("export-success").classList.add("hidden");
   hideError("export-error");
   setLoading($("export-submit"), false);
   renderExportFormat();
-  $("export-modal").classList.remove("hidden");
   $("export-enc-pw").focus();
 }
 
 function closeExport() {
-  $("export-modal").classList.add("hidden");
-  $("export-pw").value = "";
-  $("export-enc-pw").value = "";
-  $("export-enc-pw2").value = "";
-  $("export-ack").checked = false;
-  $("export-success").classList.add("hidden");
-  hideError("export-error");
-  updateExportSubmitState();
+  closeWindow("export-modal");
 }
 
 async function doExport() {
@@ -4511,6 +4550,7 @@ async function doExport() {
   $("export-success").classList.add("hidden");
   const pw = $("export-pw").value;
   const format = exportFormat();
+  const session = windowSessions.get("export-modal");
 
   const dialog = window.__TAURI__ && window.__TAURI__.dialog;
   if (!dialog) return;
@@ -4523,7 +4563,7 @@ async function doExport() {
       filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
     });
   } catch (e) { return; }
-  if (!path) return;
+  if (!path || !windowStillOpen("export-modal", session)) return;
 
   setLoading($("export-submit"), true);
   try {
@@ -4533,13 +4573,14 @@ async function doExport() {
       path,
       exportPassword: exportIsEncrypted() ? $("export-enc-pw").value : null,
     });
+    if (!windowStillOpen("export-modal", session)) return;
     $("export-success").textContent = tCount("exportImport.exportSuccess", count);
     $("export-success").classList.remove("hidden");
     setTimeout(() => {
-      if (!$("export-modal").classList.contains("hidden")) closeExport();
+      if (windowStillOpen("export-modal", session)) closeExport();
     }, 2500);
   } catch (err) {
-    showError("export-error", te(String(err)));
+    if (windowStillOpen("export-modal", session)) showError("export-error", te(String(err)));
   } finally {
     setLoading($("export-submit"), false);
     updateExportSubmitState();
@@ -4568,21 +4609,15 @@ function renderImportSources() {
 }
 
 function openImport() {
-  importItems = [];
-  importSource = null;
+  if (!openWindow("import-modal")) return;
   renderImportSources();
   showImportStep("source");
   hideError("import-error");
   hideError("import-error2");
-  $("import-modal").classList.remove("hidden");
 }
 
 function closeImport() {
-  $("import-modal").classList.add("hidden");
-  stopImportPasteWatch();
-  showImportEncryptedPane(null);
-  importItems = [];
-  importSource = null;
+  closeWindow("import-modal");
 }
 
 function showImportStep(step) {
@@ -4639,7 +4674,6 @@ function selectImportQrTab(tab) {
 function startImportPasteWatch() {
   if (importPasteHandler) return;
   importPasteHandler = (e) => {
-    if ($("import-modal").classList.contains("hidden")) { stopImportPasteWatch(); return; }
     const tag = (e.target && e.target.tagName) || "";
     if (tag === "INPUT" || tag === "TEXTAREA") return;
     e.preventDefault();
@@ -4657,11 +4691,13 @@ function stopImportPasteWatch() {
 async function runImportAction(invoker, emptyKey) {
   hideError("import-error");
   $("import-scanning").classList.remove("hidden");
+  const session = windowSessions.get("import-modal");
   try {
-    const parsed = await invoker();
-    if (parsed === null) return;
+    const parsed = await invoker(session);
+    if (parsed === null || !windowStillOpen("import-modal", session)) return;
     showImportParsed(parsed, emptyKey);
   } catch (err) {
+    if (!windowStillOpen("import-modal", session)) return;
     const code = String(err);
     const specific = I18N[LANG].errors && I18N[LANG].errors[code];
     showError("import-error", specific || te(code));
@@ -4706,14 +4742,16 @@ async function submitImportEncrypted() {
   if (!importEncryptedPath) return;
   hideError("import-error");
   setLoading($("import-enc-submit"), true);
+  const session = windowSessions.get("import-modal");
   try {
     const parsed = await invoke("import_parse_encrypted_file", {
       path: importEncryptedPath,
       password: $("import-enc-pw").value,
     });
+    if (!windowStillOpen("import-modal", session)) return;
     if (showImportParsed(parsed, "exportImport.importNoData")) showImportEncryptedPane(null);
   } catch (err) {
-    showError("import-error", te(String(err)));
+    if (windowStillOpen("import-modal", session)) showError("import-error", te(String(err)));
   } finally {
     setLoading($("import-enc-submit"), false);
   }
@@ -4729,16 +4767,16 @@ async function importPickFile(mode) {
           name: t("fileDialog.authExport"),
           extensions: (importSource && IMPORT_DOC_EXTS[importSource.id]) || ["json", "csv", "txt"],
         }];
-  await runImportAction(async () => {
+  await runImportAction(async (session) => {
     let path;
     try {
       path = await dialog.open({ multiple: false, directory: false, filters });
     } catch (e) { return null; }
-    if (!path) return null;
+    if (!path || !windowStillOpen("import-modal", session)) return null;
     try {
       return await invoke("import_parse_file", { path });
     } catch (err) {
-      if (String(err) === "import_password_required") {
+      if (String(err) === "import_password_required" && windowStillOpen("import-modal", session)) {
         showImportEncryptedPane(path);
         return null;
       }
@@ -5016,9 +5054,7 @@ function wire() {
   });
   $("choose-cancel").addEventListener("click", closeAddChooser);
 
-  $("unlinked-ok").addEventListener("click", () => {
-    $("unlinked-modal").classList.add("hidden");
-  });
+  $("unlinked-ok").addEventListener("click", () => closeWindow("unlinked-modal"));
 
   wirePwToggle("create-pw-toggle", "create-pw");
   wirePwToggle("unlock-pw-toggle", "unlock-pw");
@@ -5085,14 +5121,14 @@ function wire() {
   $("edit-reveal").addEventListener("click", openReveal);
 
   $("reveal-show").addEventListener("click", doReveal);
-  $("reveal-cancel").addEventListener("click", () => $("reveal-modal").classList.add("hidden"));
+  $("reveal-cancel").addEventListener("click", () => closeWindow("reveal-modal"));
   $("reveal-pw").addEventListener("keydown", (e) => { if (e.key === "Enter") doReveal(); });
 
-  $("confirm-no").addEventListener("click", () => $("confirm-modal").classList.add("hidden"));
+  $("confirm-no").addEventListener("click", () => closeWindow("confirm-modal"));
   $("confirm-yes").addEventListener("click", () => {
-    $("confirm-modal").classList.add("hidden");
-    if (confirmCb) confirmCb();
-    confirmCb = null;
+    const confirmed = confirmCb;
+    closeWindow("confirm-modal");
+    if (confirmed) confirmed();
   });
 
   $("folder-add-form").addEventListener("submit", async (e) => {
@@ -5317,12 +5353,8 @@ function wire() {
     serverCheckRetry.addEventListener("click", async () => {
       serverCheckRetry.disabled = true;
       setServerCheckNote(t("serverCheck.trying"));
-      try {
-        await invoke("sync_now");
-      } catch {
-      }
-      await refreshOrgPolicy();
-      await loadData();
+      await invoke("sync_now").catch(() => {});
+      await reloadAccountState();
       serverCheckRetry.disabled = false;
       if (orgPolicy.codes_locked) {
         setServerCheckNote(
@@ -5402,15 +5434,18 @@ function resetConnectScreen() {
   $("connect-advanced-toggle").classList.remove("open");
 }
 
+function showTypedPassword(btn, input, show) {
+  input.type = show ? "text" : "password";
+  btn.classList.toggle("revealed", show);
+  btn.setAttribute("title", t(show ? "common.hidePassword" : "common.showPassword"));
+}
+
 function wirePwToggle(btnId, inputId) {
   const btn = $(btnId);
   const input = $(inputId);
   if (!btn || !input) return;
   btn.addEventListener("click", () => {
-    const show = input.type === "password";
-    input.type = show ? "text" : "password";
-    btn.classList.toggle("revealed", show);
-    btn.setAttribute("title", t(show ? "common.hidePassword" : "common.showPassword"));
+    showTypedPassword(btn, input, input.type === "password");
     input.focus();
   });
 }
@@ -5428,10 +5463,7 @@ function wireGlobalKeys() {
       const openModals = document.querySelectorAll(".modal-overlay:not(.hidden)");
       const openModal = openModals[openModals.length - 1];
       if (openModal) {
-        if (openModal.id === "folders-modal") closeFoldersModal();
-        else if (openModal.id === "bulk-sheet") closeBulkSheet();
-        else openModal.classList.add("hidden");
-        if (openModal.id === "confirm-modal") confirmCb = null;
+        closeWindow(openModal.id);
         return;
       }
       if (selectMode) {
