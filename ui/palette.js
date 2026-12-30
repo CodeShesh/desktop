@@ -51,6 +51,18 @@ function syncClearBtn() {
   if (input && btn) btn.classList.toggle("hidden", input.value.length === 0);
 }
 
+function showLocked() {
+  locked = true;
+  stopPolling();
+  credentials = [];
+  $("pal-search").value = "";
+  syncClearBtn();
+  $("pal-unlock-pw").value = "";
+  $("pal-unlock-error").classList.add("hidden");
+  $("pal-locked").classList.remove("hidden");
+  $("pal-search-wrap").classList.add("hidden");
+}
+
 async function refreshStatus() {
   try {
     const st = await invoke("vault_status");
@@ -58,13 +70,12 @@ async function refreshStatus() {
   } catch (e) {
     locked = true;
   }
-  $("pal-locked").classList.toggle("hidden", !locked);
-  $("pal-search-wrap").classList.toggle("hidden", locked);
   if (locked) {
-    stopPolling();
-    $("pal-unlock-pw").value = "";
+    showLocked();
     $("pal-unlock-pw").focus();
   } else {
+    $("pal-locked").classList.add("hidden");
+    $("pal-search-wrap").classList.remove("hidden");
     await loadData();
     startPolling();
     $("pal-search").focus();
@@ -74,7 +85,7 @@ async function refreshStatus() {
 async function loadData() {
   try {
     const data = await invoke("list_data");
-    credentials = data.credentials || [];
+    credentials = locked ? [] : data.credentials || [];
   } catch (e) {
     credentials = [];
   }
@@ -392,6 +403,10 @@ async function wireOpenEvent() {
     const ev = window.__TAURI__ && window.__TAURI__.event;
     if (!ev || !ev.listen) return;
     await ev.listen("palette-open", () => onPaletteOpen());
+    await ev.listen("vault-locked", () => {
+      showLocked();
+      hidePalette();
+    });
     await ev.listen("account-state", async () => {
       if (locked) return;
       codeMap = {};

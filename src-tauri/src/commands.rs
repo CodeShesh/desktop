@@ -94,10 +94,14 @@ pub fn announce_account_state(app: &AppHandle, state: &AppState) {
     let _ = app.emit("account-state", ());
 }
 
+fn announce_vault_locked(app: &AppHandle) {
+    let _ = app.emit("vault-locked", ());
+}
+
 pub fn background_tick(app: &AppHandle) {
     let state = app.state::<AppState>();
     if state.core.autolock_tick() {
-        let _ = app.emit_to("main", "vault-locked", ());
+        announce_vault_locked(app);
     }
     let handle = app.clone();
     std::thread::spawn(move || {
@@ -134,8 +138,10 @@ pub async fn vault_unlock(app: AppHandle, master_password: String) -> Result<(),
 }
 
 #[tauri::command]
-pub fn vault_lock(state: State<'_, AppState>) -> Result<(), String> {
-    state.core.vault_lock().map_err(code)
+pub fn vault_lock(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.core.vault_lock().map_err(code)?;
+    announce_vault_locked(&app);
+    Ok(())
 }
 
 #[tauri::command]
