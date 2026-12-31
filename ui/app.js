@@ -1107,7 +1107,9 @@ function renderCodes() {
 
     card.innerHTML =
       '<span class="code-check"><svg viewBox="0 0 24 24" class="ic"><path d="M20 6L9 17l-5-5"/></svg></span>' +
-      '<div class="code-logo"></div>' +
+      '<div class="code-mark"><div class="code-logo"></div>' +
+      (c.position ? '<span class="code-number">' + c.position + "</span>" : "") +
+      "</div>" +
       '<div class="code-info"><div class="code-label" dir="auto">' +
       escapeHtml(c.label) +
       "</div>" + (sub ? '<div class="code-sub">' + sub + "</div>" : "") + "</div>" +
@@ -3224,7 +3226,7 @@ function isPhoneCredentialsDirty(phone) {
   if (a === null && b === null) return false;
   if (a === null || b === null) return true;
   if (a.length !== b.length) return true;
-  return !a.every((id) => b.includes(id));
+  return !a.every((id, i) => id === b[i]);
 }
 
 function showPhonesState(which) {
@@ -3338,14 +3340,12 @@ function renderPhones() {
           : unassociated;
         const items = filtered
           .map(
-            (c, i) =>
+            (c) =>
               '<button type="button" class="tag-option" data-add-cred="' +
               c.id +
               '" data-phone-id="' +
               escapeAttr(phone.id) +
-              '"><span class="tag-position">' +
-              (i + 1) +
-              '</span><span class="assoc-tag-text">' +
+              '"><span class="assoc-tag-text">' +
               '<span class="assoc-tag-label">' +
               escapeHtml(c.label) +
               "</span>" +
