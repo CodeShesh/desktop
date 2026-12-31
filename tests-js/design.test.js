@@ -175,6 +175,8 @@ const CODES_WITH_LOGOS = {
   },
   codes_now: codesNow(21).map((code, i) => ({ ...code, id: LOGOS[i].id })),
 };
+const NUMBERS = { c1: 1, c2: 12, c3: 128, c4: 999, c5: null };
+const NUMBERED_CODES = { list_data: { ...LIST_DATA, credentials: CREDENTIALS.map((c) => ({ ...c, position: NUMBERS[c.id] })) } };
 const LOGO_SHARE_OF_SLOT = 0.75;
 const LEAST_SHARE_OF_A_PAINTED_COLOUR = 0.05;
 const WIDE_WINDOW = { width: 900, height: 680 };
@@ -345,6 +347,13 @@ const SCREENS = [
     ready: ".pal-row [data-code]",
     surfaces: { ".palette": "surface" },
     verify: verifyQuickSearch,
+  },
+  {
+    name: "codes with numbers",
+    answers: NUMBERED_CODES,
+    ready: ".code-card [data-code]",
+    drawnLine: TAB_BAR_LINE,
+    verify: verifyNumbers,
   },
   {
     name: "codes without a logo",
@@ -666,6 +675,79 @@ async function verifyCodes(page, context) {
     .waitForFunction((n) => window.__calls.filter((cmd) => cmd === "sync_now").length > n, { timeout: WAIT_MS }, syncsBefore)
     .then(() => true, () => false);
   check(synced, `${label}: the status line in the header starts a sync`, syncsBefore);
+}
+
+function readNumbers(page) {
+  return page.$$eval(".code-card", (cards) => {
+    const box = (el) => {
+      const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+      return { left, right, top, bottom, width, height };
+    };
+    return cards.map((card) => {
+      const number = card.querySelector(".code-number");
+      const text = number && document.createRange();
+      if (text) text.selectNodeContents(number);
+      return {
+        id: card.dataset.id,
+        number: number && number.textContent,
+        colours: number && [getComputedStyle(number).backgroundColor, getComputedStyle(number).color],
+        badge: number && box(number),
+        digits: text && box(text),
+        card: box(card),
+        logo: box(card.querySelector(".code-logo")),
+        name: box(card.querySelector(".code-label")),
+      };
+    });
+  });
+}
+
+function onLogoCorner({ badge, digits, card, logo, name }, lang) {
+  const towardsName = lang === "he" ? logo.left - badge.left : badge.right - logo.right;
+  const roomBeforeName = lang === "he" ? badge.left - name.right : name.left - badge.right;
+  return (
+    towardsName > 0 &&
+    roomBeforeName > 0 &&
+    badge.top < logo.top &&
+    badge.bottom > logo.top &&
+    badge.top > card.top &&
+    digits.left > badge.left &&
+    digits.right < badge.right &&
+    badge.width >= badge.height
+  );
+}
+
+async function verifyNumbers(page, { label, lang, theme }) {
+  const shown = (rows) => rows.map(({ id, number }) => [id, number]);
+  const expected = (ids) => ids.map((id) => [id, NUMBERS[id] ? String(NUMBERS[id]) : null]);
+  const matches = (rows, ids) => JSON.stringify(shown(rows)) === JSON.stringify(expected(ids));
+
+  const all = await readNumbers(page);
+  check(matches(all, CREDENTIALS.map((c) => c.id)), `${label}: each code shows its number, and a code without one shows none`, shown(all));
+  const numbered = all.filter((row) => row.number);
+  check(
+    numbered.length > 0 && numbered.every((row) => onLogoCorner(row, lang)),
+    `${label}: a number of one, two or three digits sits on the corner of the logo, clear of the name`,
+    numbered
+  );
+  check(
+    numbered.length > 0 && numbered.every(({ colours }) => colours.join() === [TOKENS[theme].accent, "rgb(255, 255, 255)"].join()),
+    `${label}: the numbers are white on the accent colour`,
+    numbered.map(({ colours }) => colours)
+  );
+
+  await page.type("#search-input", "google");
+  const found = await readNumbers(page);
+  await page.evaluate(() => {
+    const input = document.getElementById("search-input");
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    document.querySelector('[data-folder-id="f1"]').click();
+  });
+  const inFolder = await readNumbers(page);
+  check(matches(found, ["c3"]) && matches(inFolder, ["c1"]), `${label}: a code keeps its number in a search and in a folder`, {
+    found: shown(found),
+    inFolder: shown(inFolder),
+  });
 }
 
 async function verifyReconnect(page, { label }) {

@@ -65,6 +65,7 @@
 - חלון שנסגר כשהוא מוגדל על כל המסך נפתח עכשיו בגודל ובמקום הרגילים שלו, ולא מוגדל.
 - חלון שנסגר כשהוא מוגדל על מסך שכבר לא מחובר נפתח עכשיו על מסך מחובר.
 - כשהכספת ננעלת, החלונות הפתוחים נסגרים.
+- על הלוגו של כל קוד ברשימה מוצג עכשיו המספר שלו. בדף הטלפונים, ברשימה שממנה משייכים קוד כבר לא מופיע מספר.
 ### en
 - On Windows 11 the Code Shesh icon now shows on the taskbar next to the clock instead of hiding under the arrow. If you chose to hide it yourself, your choice is kept.
 - When you link the app to an account, a Windows 11 computer now shows as Windows 11 instead of Windows 10.
@@ -95,6 +96,7 @@
 - A window that was closed maximized now opens at its normal size and place, not maximized.
 - A window that was closed maximized on a screen that is no longer connected now opens on a connected screen.
 - When the vault locks, open windows close.
+- Each code in the list now shows its number on its logo. On the phones page, the list you assign a code from no longer shows numbers.
 
 ## [0.3.0] - 2026-12-20
 ### he
