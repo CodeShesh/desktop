@@ -175,7 +175,7 @@ const CODES_WITH_LOGOS = {
   },
   codes_now: codesNow(21).map((code, i) => ({ ...code, id: LOGOS[i].id })),
 };
-const NUMBERS = { c1: 1, c2: 12, c3: 128, c4: 999, c5: null };
+const NUMBERS = { c1: 12, c2: 1, c3: 128, c4: 999, c5: null };
 const NUMBERED_CODES = { list_data: { ...LIST_DATA, credentials: CREDENTIALS.map((c) => ({ ...c, position: NUMBERS[c.id] })) } };
 const LOGO_SHARE_OF_SLOT = 0.75;
 const LEAST_SHARE_OF_A_PAINTED_COLOUR = 0.05;

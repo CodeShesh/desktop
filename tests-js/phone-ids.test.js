@@ -115,11 +115,17 @@ async function verifyPhoneNumbers(page) {
   await clickOn(page, `[data-toggle-dropdown="${PHONE_ID}"]`);
   const offered = await offeredCodes(page, PHONE_ID);
   check(offered.join() === "Northwind Maildana@example.com", "a code that can be assigned shows its name and account, and no number", offered);
+  await searchOffered(page, PHONE_ID, "1");
+  const byPlace = await offeredCodes(page, PHONE_ID);
   await searchOffered(page, PHONE_ID, "2");
   const byNumber = await offeredCodes(page, PHONE_ID);
   await searchOffered(page, PHONE_ID, "north");
   const byName = await offeredCodes(page, PHONE_ID);
-  check(byNumber.length === 0 && byName.length === 1, "the codes to assign are found by name and not by number", { byNumber, byName });
+  check(
+    byPlace.length === 0 && byNumber.length === 0 && byName.length === 1,
+    "the codes to assign are found by name, not by their number or their place in the list",
+    { byPlace, byNumber, byName }
+  );
 
   await clickOn(page, `[data-add-cred="${MAIL_ID}"][data-phone-id="${PHONE_ID}"]`);
   const joined = await assignedCodes(page, PHONE_ID);
